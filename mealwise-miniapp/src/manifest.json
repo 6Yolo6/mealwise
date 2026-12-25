@@ -1,0 +1,15 @@
+{
+  "name": "Mealwise",
+  "appid": "__UNI__4D574953",
+  "description": "管理厨房食材，减少浪费",
+  "versionName": "0.1.0",
+  "versionCode": "100",
+  "vueVersion": "3",
+  "mp-weixin": {
+    "appid": "wxfa7a9aa97adde166",
+    "setting": { "es6": true, "minified": true },
+    "usingComponents": true
+  },
+  "h5": { "router": { "mode": "hash" } },
+  "uniStatistics": { "enable": false }
+}

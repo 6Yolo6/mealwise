@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.mealwise.module.inventory.query.InventoryQueryMapper">
+    <sql id="currentStatus">
+        CASE WHEN quantity &lt;= 0 THEN 4
+             WHEN expire_date &lt; #{today} THEN 3
+             WHEN expire_date &lt;= #{soon} THEN 2
+             ELSE 1 END
+    </sql>
+
+    <sql id="inventoryWithFood">
+        SELECT inventory.id, inventory.food_id, COALESCE(inventory.custom_name, food.name) AS food_name,
+               COALESCE(food.category, '其他') AS category, inventory.photo,
+               inventory.quantity, inventory.unit, inventory.storage_type, inventory.expire_date,
+               inventory.purchase_date, inventory.purchase_price, inventory.note,
+               <include refid="currentStatus"/> AS status
+        FROM inventory
+        LEFT JOIN food_item food ON food.id = inventory.food_id
+        WHERE inventory.user_id = #{userId} AND inventory.deleted = 0
+    </sql>
+
+    <select id="pageForUser" resultType="com.mealwise.module.inventory.InventoryVO">
+        <include refid="inventoryWithFood"/>
+        <if test="status != null">
+            AND <include refid="currentStatus"/> = #{status}
+        </if>
+        <if test="category != null and category != ''">
+            AND COALESCE(food.category, '其他') = #{category}
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (LOCATE(LOWER(#{keyword}), LOWER(COALESCE(inventory.custom_name, food.name))) > 0 OR
+                 LOCATE(LOWER(#{keyword}), LOWER(CAST(food.aliases AS CHAR))) > 0)
+        </if>
+        ORDER BY inventory.updated_at DESC, inventory.id DESC
+    </select>
+
+    <select id="expiring" resultType="com.mealwise.module.inventory.InventoryVO">
+        <include refid="inventoryWithFood"/>
+        AND inventory.quantity > 0 AND inventory.expire_date BETWEEN #{today} AND #{endDate}
+        ORDER BY inventory.expire_date, inventory.id
+    </select>
+
+    <update id="refreshStatuses">
+        UPDATE inventory SET status = <include refid="currentStatus"/>, updated_at = updated_at
+        WHERE deleted = 0 AND status &lt;> <include refid="currentStatus"/>
+    </update>
+</mapper>

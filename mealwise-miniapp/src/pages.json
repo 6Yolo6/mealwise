@@ -1,0 +1,39 @@
+{
+  "easycom": { "custom": { "^uni-(.*)": "@dcloudio/uni-ui/lib/uni-$1/uni-$1.vue" } },
+  "pages": [
+    { "path": "pages/home/index", "style": { "navigationBarTitleText": "Mealwise", "enablePullDownRefresh": true } },
+    { "path": "pages/inventory/list", "style": { "navigationBarTitleText": "我的库存", "enablePullDownRefresh": true } },
+    { "path": "pages/inventory/scan", "style": { "navigationBarTitleText": "拍照入库" } },
+    { "path": "pages/inventory/confirm", "style": { "navigationBarTitleText": "确认食材" } },
+    { "path": "pages/inventory/add", "style": { "navigationBarTitleText": "手动入库" } },
+    { "path": "pages/recommend/index", "style": { "navigationBarTitleText": "今日推荐", "enablePullDownRefresh": true } },
+    { "path": "pages/recipe/detail", "style": { "navigationBarTitleText": "菜谱详情", "enablePullDownRefresh": true } },
+    { "path": "pages/recipe/cooking", "style": { "navigationBarTitleText": "烹饪模式" } },
+    { "path": "pages/leftover/list", "style": { "navigationBarTitleText": "剩菜追踪", "enablePullDownRefresh": true } },
+    { "path": "pages/plan/week", "style": { "navigationBarTitleText": "本周餐单", "enablePullDownRefresh": true } },
+    { "path": "pages/purchase/list", "style": { "navigationBarTitleText": "采购清单", "enablePullDownRefresh": true } },
+    { "path": "pages/profile/index", "style": { "navigationBarTitleText": "我的" } },
+    { "path": "pages/profile/preference", "style": { "navigationBarTitleText": "饮食偏好" } },
+    { "path": "pages/profile/appliances", "style": { "navigationBarTitleText": "厨房设备" } },
+    { "path": "pages/profile/family", "style": { "navigationBarTitleText": "家庭共享" } },
+    { "path": "pages/profile/nutrition", "style": { "navigationBarTitleText": "营养统计" } }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarBackgroundColor": "#F8F9F4",
+    "backgroundColor": "#F8F9F4"
+  },
+  "tabBar": {
+    "color": "#748078",
+    "selectedColor": "#145A43",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "white",
+    "list": [
+      { "pagePath": "pages/home/index", "text": "首页", "iconPath": "static/home.png", "selectedIconPath": "static/home-on.png" },
+      { "pagePath": "pages/inventory/list", "text": "库存", "iconPath": "static/fridge.png", "selectedIconPath": "static/fridge-on.png" },
+      { "pagePath": "pages/recommend/index", "text": "推荐", "iconPath": "static/dish.png", "selectedIconPath": "static/dish-on.png" },
+      { "pagePath": "pages/purchase/list", "text": "采购", "iconPath": "static/bag.png", "selectedIconPath": "static/bag-on.png" },
+      { "pagePath": "pages/profile/index", "text": "我的", "iconPath": "static/profile.png", "selectedIconPath": "static/profile-on.png" }
+    ]
+  }
+}

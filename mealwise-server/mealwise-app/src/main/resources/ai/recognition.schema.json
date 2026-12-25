@@ -1,0 +1,15 @@
+{
+  "type": "array",
+  "maxItems": 100,
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["name", "quantity", "unit", "confidence"],
+    "properties": {
+      "name": {"type": "string", "pattern": "\\S", "maxLength": 64},
+      "quantity": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 99999999.99},
+      "unit": {"enum": ["个", "克", "斤", "毫升", "升", "片", "块", "根", "把", "袋", "瓶", "盒", "颗", "头", "只"]},
+      "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+    }
+  }
+}

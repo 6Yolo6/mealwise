@@ -1,0 +1,17 @@
+.idea/
+.vscode/
+*.iml
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+.local/
+target/
+node_modules/
+dist/
+unpackage/
+*.tsbuildinfo
+__pycache__/
+*.py[cod]
+project.private.config.json

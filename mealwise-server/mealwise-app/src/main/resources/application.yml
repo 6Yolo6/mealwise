@@ -1,0 +1,63 @@
+server:
+  port: ${SERVER_PORT:8081}
+spring:
+  application:
+    name: mealwise
+  profiles:
+    default: prod
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:mysql://127.0.0.1:13316/mealwise?connectionTimeZone=Asia/Shanghai&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8&allowPublicKeyRetrieval=true}
+    username: ${DB_USER:mealwise}
+    password: ${DB_PASSWORD}
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:16386}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
+  jackson:
+    time-zone: Asia/Shanghai
+  flyway:
+    enabled: true
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+mealwise:
+  jwt-secret: ${JWT_SECRET:}
+  market:
+    dingdong:
+      endpoint: ${DINGDONG_CART_ENDPOINT:}
+      token: ${DINGDONG_CART_TOKEN:}
+      cart-host: ${DINGDONG_CART_HOST:}
+      app-id: ${DINGDONG_APP_ID:}
+    meituan:
+      endpoint: ${MEITUAN_CART_ENDPOINT:}
+      token: ${MEITUAN_CART_TOKEN:}
+      cart-host: ${MEITUAN_CART_HOST:}
+      app-id: ${MEITUAN_APP_ID:}
+minio:
+  endpoint: ${MINIO_ENDPOINT:http://127.0.0.1:19010}
+  access-key: ${MINIO_ACCESS_KEY}
+  secret-key: ${MINIO_SECRET_KEY}
+  bucket: ${MINIO_BUCKET:ai-recognition}
+ai:
+  provider: ${AI_PROVIDER:openai-compat}
+  base-url: ${AI_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+  api-key: ${AI_API_KEY:}
+  vision-model: ${AI_VISION_MODEL:qwen-vl-plus}
+  vision-fallback: ${AI_VISION_FALLBACK:glm-4v}
+  text-model: ${AI_TEXT_MODEL:qwen-plus}
+  timeout-ms: ${AI_TIMEOUT_MS:15000}
+  max-retries: ${AI_MAX_RETRIES:2}
+  responses:
+    store: ${AI_RESPONSES_STORE:true}
+    truncation: auto

@@ -1,0 +1,8 @@
+server:
+  address: 127.0.0.1
+spring:
+  datasource:
+    password: ${DB_PASSWORD:mealwise-local}
+minio:
+  access-key: ${MINIO_ACCESS_KEY:mealwise-local}
+  secret-key: ${MINIO_SECRET_KEY:mealwise-local-storage}

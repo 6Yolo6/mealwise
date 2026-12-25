@@ -1,0 +1,6 @@
+ai:
+  provider: openai-compat
+  base-url: http://127.0.0.1:19020/v1
+  api-key: ''
+  vision-model: mealwise-tinyclip-local
+  vision-fallback: ''
