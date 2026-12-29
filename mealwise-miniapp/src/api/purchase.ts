@@ -6,6 +6,18 @@ import type {
 import { request } from '@/utils/request'
 
 const path = '/purchase-lists'
+let requestedList: number | undefined
+
+export function openPurchaseList(id: number) {
+  requestedList = id
+  uni.switchTab({ url: '/pages/purchase/list', fail: () => { requestedList = undefined } })
+}
+
+export function takeRequestedList() {
+  const id = requestedList
+  requestedList = undefined
+  return id
+}
 
 export function getPurchaseLists(status: PurchaseStatus = 'active') {
   return request<IPurchaseList[]>(path, 'GET', { status })

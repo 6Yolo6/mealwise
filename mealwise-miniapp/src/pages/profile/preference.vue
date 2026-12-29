@@ -26,6 +26,7 @@ const flavors = computed(() => Array.from(new Set([...tags, ...form.value?.flavo
 const choosing = ref<FoodSelection>()
 const saving = ref(false)
 const error = ref('')
+const saveError = ref('')
 
 async function load() {
   error.value = ''
@@ -34,7 +35,7 @@ async function load() {
     names.value = foodNames
     form.value = preferences
   } catch (reason) {
-    error.value = notify(reason)
+    error.value = reason instanceof Error ? reason.message : '偏好加载失败'
   }
 }
 
@@ -45,21 +46,30 @@ function setSpice(event: { detail: { value: number } }) {
 function toggleTag(tag: string) {
   const current = form.value
   if (!current) return
+  if (!current.flavorTags.includes(tag) && current.flavorTags.length >= 20) return notify('最多选择 20 个口味')
   current.flavorTags = current.flavorTags.includes(tag)
     ? current.flavorTags.filter(item => item !== tag) : [...current.flavorTags, tag]
 }
 
 function changeTime(key: BudgetKey, amount: number) {
   if (form.value) form.value[key] = Math.max(1, Math.min(1440, form.value[key] + amount))
+  saveError.value = ''
+}
+
+function setTime(key: BudgetKey, event: Event) {
+  if (!form.value) return
+  const minutes = Number((event as CustomEvent<{ value: string }>).detail.value)
+  form.value[key] = Number.isInteger(minutes) ? minutes : 0
+  saveError.value = ''
 }
 
 function choose(food: IFoodItem) {
   if (!form.value || !choosing.value) return
   const ids = form.value[choosing.value]
-  if (!ids.includes(food.id)) {
-    names.value[food.id] = food.name
-    ids.push(food.id)
-  }
+  if (ids.includes(food.id)) return notify('这项食材已选中')
+  if (ids.length >= 100) return notify('每组最多选择 100 项食材')
+  names.value[food.id] = food.name
+  ids.push(food.id)
   choosing.value = undefined
 }
 
@@ -69,6 +79,12 @@ function remove(key: FoodSelection, id: number) {
 
 async function save() {
   if (!form.value || saving.value) return
+  const current = form.value
+  if (budgets.some(budget => current[budget.key] < 1 || current[budget.key] > 1440)) {
+    saveError.value = '做饭时间需填写 1 至 1440 分钟'
+    return
+  }
+  saveError.value = ''
   saving.value = true
   try {
     await updatePreference(form.value)
@@ -76,7 +92,7 @@ async function save() {
     if (getCurrentPages().length > 1) uni.navigateBack()
     else uni.switchTab({ url: '/pages/profile/index' })
   } catch (reason) {
-    notify(reason)
+    saveError.value = reason instanceof Error ? reason.message : '保存失败，请重试'
   } finally {
     saving.value = false
   }
@@ -127,12 +143,14 @@ onLoad(load)
           <text>{{ budget.label }}</text>
           <view class="row stepper">
             <button :disabled="form[budget.key] <= 1" :aria-label="budget.label + '减少五分钟'" @tap="changeTime(budget.key, -5)">−</button>
-            <text>{{ form[budget.key] }} 分钟</text>
+            <input type="number" :maxlength="4" :value="form[budget.key] || ''" :disabled="saving" :aria-label="budget.label + '分钟数'" @input="setTime(budget.key, $event)" />
+            <text>分钟</text>
             <button :disabled="form[budget.key] >= 1440" :aria-label="budget.label + '增加五分钟'" @tap="changeTime(budget.key, 5)">+</button>
           </view>
         </view>
       </view>
       <view class="dock">
+        <view v-if="saveError" class="save-error">{{ saveError }}</view>
         <view class="actions"><button class="btn primary" :disabled="saving" :loading="saving" @tap="save">保存偏好</button></view>
       </view>
       <FoodPicker v-if="choosing" @select="choose" @close="choosing = undefined" />
@@ -157,6 +175,8 @@ onLoad(load)
 .add { color: #185c40; gap: 8rpx; font-weight: 600; padding: 12rpx 18rpx; font-size: 26rpx; border-radius: 18rpx; background: #eaf2df; }
 .ingredient { padding: 12rpx 18rpx; gap: 12rpx; background: #fff5df; color: #75401d; word-break: break-all; }
 .budget { margin-top: 26rpx; }
-.stepper text { min-width: 164rpx; text-align: center; font-weight: 600; font-size: 27rpx; }
+.stepper input { width: 106rpx; text-align: center; font-weight: 600; font-size: 29rpx; }
+.stepper text { margin-right: 18rpx; font-size: 25rpx; color: #5e7066; }
+.save-error { text-align: center; font-size: 25rpx; margin-bottom: 12rpx; color: #b44130; }
 .stepper button { font-size: 36rpx; width: 66rpx; line-height: 66rpx; border-radius: 18rpx; background: #edf3e6; color: #185c40; }
 </style>

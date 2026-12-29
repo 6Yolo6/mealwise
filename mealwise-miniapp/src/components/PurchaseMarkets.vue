@@ -12,14 +12,21 @@ const preview = ref<IMarketPreview>()
 const loading = ref(false)
 const unavailable = ref(false)
 const sharing = ref(false)
-const text = computed(() => props.items.map(item => `${item.foodName} ${item.quantity} ${item.unit}`).join('\n'))
+const enabledChannels = computed(() => channels.value.filter(channel => channel.enabled))
+const text = computed(() => props.items.map(item => {
+  const note = item.note?.trim()
+  return item.foodName + ' ' + item.quantity + ' ' + item.unit + (note ? '（' + note + '）' : '')
+}).join('\n'))
 
-onMounted(async () => {
+async function loadChannels() {
   loading.value = true
+  unavailable.value = false
   try { channels.value = await getMarketChannels() }
   catch { unavailable.value = true }
   finally { loading.value = false }
-})
+}
+
+onMounted(loadChannels)
 
 async function copy(value: string) {
   try { await uni.setClipboardData({ data: value }) }
@@ -62,10 +69,13 @@ function openCart() {
     </view>
     <scroll-view class="summary" scroll-y><text selectable user-select>{{ text }}</text></scroll-view>
     <text v-if="loading" class="caption">正在查询可用超市…</text>
-    <text v-if="unavailable" class="caption">暂时无法连接超市，请复制清单自行采购。</text>
-    <button v-for="channel in channels" :key="channel.provider" class="between channel" :disabled="!channel.enabled || sharing" @tap="share(channel)">
+    <view v-if="unavailable" class="between">
+      <text class="caption">暂时无法连接超市。</text>
+      <button class="link" @tap="loadChannels">重试</button>
+    </view>
+    <button v-for="channel in enabledChannels" :key="channel.provider" class="between channel" :disabled="sharing" @tap="share(channel)">
       <text>{{ channel.name }}</text>
-      <text :class="channel.enabled ? 'link' : 'caption'">{{ channel.enabled ? '生成预览' : '暂未授权' }}</text>
+      <text class="link">生成预览</text>
     </button>
     <view v-if="preview" class="actions">
       <button class="btn small secondary" @tap="copy(preview.cartUrl)">复制预览链接</button>

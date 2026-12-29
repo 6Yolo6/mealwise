@@ -108,6 +108,7 @@ class InventoryIntegrationTest {
 
     @Test
     void batchRecordsEachLotAndRespectsExpiryBoundaries() throws Exception {
+        var before = data(get(INVENTORY + "/overview"));
         var added = data(post(INVENTORY + "/batch").contentType(APPLICATION_JSON).content("""
                 [{"foodId":42,"quantity":1,"unit":"个","expireDate":"%s"},
                  {"foodId":1,"quantity":2,"unit":"个","expireDate":"%s"},
@@ -122,6 +123,15 @@ class InventoryIntegrationTest {
             assertThat(logPage.at("/records/0/delta").decimalValue()).isEqualByComparingTo(lot.path("quantity").decimalValue());
         }
         List<String> ids = added.findValuesAsText("id");
+        var overview = data(get(INVENTORY + "/overview"));
+        assertThat(overview.path("available").asLong()).isEqualTo(before.path("available").asLong() + 3);
+        assertThat(overview.path("expiring").asLong()).isEqualTo(before.path("expiring").asLong() + 2);
+        assertThat(overview.path("expired").asLong()).isEqualTo(before.path("expired").asLong() + 1);
+        var usable = data(get(INVENTORY).param("status", "5").param("size", "3"));
+        assertThat(overview.path("items")).isEqualTo(usable.path("records"));
+        assertThat(overview.path("available")).isEqualTo(usable.path("total"));
+        String thirdStatus = before.path("expiring").asLong() > 0 ? "2" : "1";
+        assertThat(usable.path("records").findValuesAsText("status")).containsExactly("2", "2", thirdStatus);
         assertThat(data(get(INVENTORY + "/expiring")).findValuesAsText("id"))
                 .containsSubsequence(ids.get(1), ids.get(2)).doesNotContain(ids.get(0), ids.get(3));
         assertThat(data(get(INVENTORY + "/expiring").param("days", "0")).findValuesAsText("id"))

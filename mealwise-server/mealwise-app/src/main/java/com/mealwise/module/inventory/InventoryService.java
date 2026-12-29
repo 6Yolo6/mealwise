@@ -11,6 +11,8 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 
 public interface InventoryService {
+    InventoryOverview overview(Long userId);
+
     Page<InventoryVO> list(Long userId, Integer status, String category, String keyword, int page, int size);
 
     List<Inventory> addBatch(Long userId, @NotEmpty @Size(max = 100) List<@NotNull @Valid InventoryAddDTO> items);

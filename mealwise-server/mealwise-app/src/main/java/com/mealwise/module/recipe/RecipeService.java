@@ -15,6 +15,8 @@ public interface RecipeService {
 
     Map<Long, Recipe> visible(Long userId, Collection<Long> ids);
 
+    Map<Long, List<RecipeIngredientVO>> ingredientsForRecipes(Long userId, List<Long> ids);
+
     Recipe require(Long userId, Long id);
 
     RecipeDetailVO detail(Long userId, Long id, Integer servings);

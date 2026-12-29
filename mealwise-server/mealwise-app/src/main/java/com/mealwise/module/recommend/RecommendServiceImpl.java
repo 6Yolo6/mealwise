@@ -69,7 +69,13 @@ public class RecommendServiceImpl implements RecommendService {
         if (menu == null) {
             return List.of();
         }
-        var results = engine.recommend(menu.context(LocalDate.now(clock)), menu.recipes(), menu.ingredients(), query.topN());
+        var context = menu.context(LocalDate.now(clock));
+        var results = engine.recommend(context, menu.recipes(), menu.ingredients(), query.topN());
+        if (results.isEmpty() && Boolean.TRUE.equals(query.includeNearMatches())) {
+            results = engine.forPlanning(context, menu.recipes(), menu.ingredients()).stream()
+                    .filter(recipe -> !recipe.coveredFoodNames().isEmpty() && recipe.missingItems().size() == 1)
+                    .limit(query.topN()).toList();
+        }
         log.info("recommend generated userId={} mealSlot={} candidates={} results={}",
                 userId, query.mealSlot(), menu.recipes().size(), results.size());
         return results.stream().map(copy::withSuggestion).toList();

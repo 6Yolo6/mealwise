@@ -1,154 +1,207 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onLoad, onPullDownRefresh } from '@dcloudio/uni-app'
-import { createPlan, getRecipe, mealLabels, recipeCover, updatePlanStatus } from '@/api/kitchen'
-import type { IRecipeDetail, MealSlot } from '@/types/kitchen'
+import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import { createPlan, getPlan, getRecipe, mealLabels, recipeCover } from '@/api/kitchen'
+import type { IPlanRecord, IRecipeDetail, MealSlot } from '@/types/kitchen'
 import { today } from '@/utils/food'
 import { notify } from '@/utils/request'
+import PlanEntry from '../plan/PlanEntry.vue'
+import { durationText, mealSlot, mealSlots, openCooking, recordStock, shortages, stepPhoto, useRecipePurchase } from './kitchen'
 
 const recipe = ref<IRecipeDetail>()
-const servings = ref(2)
-const busy = ref(false)
+const plan = ref<IPlanRecord>()
+const selectedSlot = ref<MealSlot>()
+const scheduling = ref(false)
+const loading = ref(false)
+const starting = ref(false)
 const error = ref('')
-const recipeId = ref(0)
-const portions = computed(() => recipe.value?.portionCount || servings.value)
-const difficulty = computed(() => ['轻松', '简单', '适中', '稍有挑战', '进阶'][Math.max(0, Math.min(4, (recipe.value?.difficulty || 1) - 1))])
+const { buying, buy } = useRecipePurchase()
+const busy = computed(() => loading.value || starting.value || !!buying.value)
+const missing = computed(() => shortages(recipe.value?.ingredients || []))
+const hasRequirements = computed(() => recipe.value?.ingredients.some(item => !item.isOptional))
+const difficulty = computed(() => ['轻松', '简单', '适中', '稍有挑战', '进阶'][(recipe.value?.difficulty || 1) - 1])
+let recipeId = 0
+let planId = 0
+let version = 0
 
-async function load() {
-  if (!recipeId.value) return
-  busy.value = true
+async function load(portions?: number) {
+  const request = ++version
+  loading.value = true
   error.value = ''
   try {
-    recipe.value = await getRecipe(recipeId.value, servings.value)
+    if (!recipeId) throw new Error('请从推荐或餐单中选择一道菜。')
+    let active = plan.value
+    let count = portions || recipe.value?.portionCount
+    if (planId) {
+      const saved = await getPlan(planId)
+      if (saved.recipeId !== recipeId) throw new Error('餐单里的菜谱已变化，请重新选择。')
+      count = saved.servings
+      active = saved.status === 'planned' || saved.status === 'cooking' ? saved : undefined
+    }
+    const detail = await getRecipe(recipeId, count)
+    if (request !== version) return
+    plan.value = active
+    planId = active?.id || 0
+    recipe.value = detail
   } catch (reason) {
-    error.value = notify(reason)
+    if (request !== version) return
+    if (portions && recipe.value) notify(reason)
+    else error.value = reason instanceof Error ? reason.message : '菜谱暂时无法加载'
   } finally {
-    busy.value = false
-    uni.stopPullDownRefresh()
+    if (request === version) {
+      loading.value = false
+      uni.stopPullDownRefresh()
+    }
   }
 }
 
 function resize(offset: number) {
-  const next = servings.value + offset
-  if (next < 1 || next > 20) return
-  servings.value = next
-  void load()
+  const next = (recipe.value?.portionCount || 0) + offset
+  if (busy.value || plan.value || next < 1 || next > 20) return
+  void load(next)
 }
 
-async function addPlan(slot: MealSlot) {
-  if (!recipe.value) return
-  try {
-    await createPlan({ recipeId: recipeId.value, planDate: today(), mealSlot: slot, servings: portions.value })
-    uni.showToast({ title: `已加入今日${mealLabels[slot]}` })
-  } catch (reason) {
-    notify(reason)
-  }
-}
-
-function recipeSlot(): MealSlot {
-  const slot = recipe.value?.mealType
-  if (slot === '早餐' || slot === 'breakfast') return 'breakfast'
-  if (slot === '午餐' || slot === 'lunch') return 'lunch'
-  if (slot === '点心' || slot === 'snack') return 'snack'
-  return 'dinner'
+function added(saved: IPlanRecord) {
+  scheduling.value = false
+  selectedSlot.value = saved.mealSlot
+  plan.value = saved
+  planId = saved.id
+  if (recipe.value?.portionCount !== saved.servings) void load()
 }
 
 async function startCooking() {
-  if (!recipe.value || busy.value) return
-  busy.value = true
+  const dish = recipe.value
+  if (!dish || busy.value || missing.value.length || !hasRequirements.value || !dish.steps.length) return
+  starting.value = true
   try {
-    const plan = await createPlan({ recipeId: recipeId.value, planDate: today(), mealSlot: recipeSlot(), servings: portions.value, reuseExisting: true })
-    if (plan.status === 'planned') await updatePlanStatus(plan.id, 'cooking')
-    uni.navigateTo({ url: `/pages/recipe/cooking?planId=${plan.id}&recipeId=${recipeId.value}` })
+    const saved = plan.value || await createPlan({
+      recipeId: dish.id, planDate: today(), mealSlot: selectedSlot.value || mealSlot(dish.mealType),
+      servings: dish.portionCount, reuseExisting: true,
+    })
+    plan.value = saved
+    planId = saved.id
+    openCooking(saved.id)
   } catch (reason) {
     notify(reason)
   } finally {
-    busy.value = false
+    starting.value = false
   }
 }
 
-function chooseSlot() {
-  uni.showActionSheet({ itemList: ['早餐', '午餐', '晚餐'], success: result => {
-    void addPlan((['breakfast', 'lunch', 'dinner'] as MealSlot[])[result.tapIndex])
-  } })
-}
-
 onLoad(query => {
-  recipeId.value = Number(query?.id) || 0
-  void load()
+  recipeId = Number(query?.id) || 0
+  planId = Number(query?.planId) || 0
+  selectedSlot.value = mealSlots.find(slot => slot === query?.slot)
 })
-onPullDownRefresh(load)
+onShow(() => load())
+onPullDownRefresh(() => load())
 </script>
 
 <template>
   <view class="screen has-dock">
-    <view v-if="error && !recipe" class="empty card">
+    <view v-if="error" class="empty card">
       <view class="heading">菜谱暂时无法打开</view><text class="caption">{{ error }}</text>
-      <button class="btn secondary small" @tap="load">重新加载</button>
+      <button v-if="recipeId" class="btn secondary small" :loading="loading" @tap="load()">重新加载</button>
+      <navigator v-else class="btn primary small" url="/pages/recommend/index" open-type="switchTab">去选菜</navigator>
     </view>
     <view v-else-if="!recipe" class="empty caption">正在准备菜谱…</view>
     <template v-else>
       <image class="cover" :src="recipeCover(recipe.id, recipe.coverImg)" mode="aspectFill" />
       <view class="intro">
         <view class="title">{{ recipe.name }}</view>
-        <text v-if="recipe.description" class="caption description">{{ recipe.description }}</text>
         <view class="row facts">
-          <text class="badge">{{ recipe.cookingTime || '—' }} 分钟</text>
-          <text class="badge muted">{{ difficulty }}</text>
-          <text v-if="recipe.cuisineType" class="badge muted">{{ recipe.cuisineType }}</text>
-          <text v-if="recipe.calorieTotal" class="badge muted">{{ recipe.calorieTotal }} 千卡</text>
+          <view v-if="recipe.cookingTime" class="row time"><uni-icons type="clock" color="#165b43" size="16" />{{ recipe.cookingTime }} 分钟</view>
+          <text v-if="difficulty">{{ difficulty }}</text>
+          <text v-if="recipe.cuisineType">{{ recipe.cuisineType }}</text>
+          <text v-if="recipe.calorieTotal">原配方 {{ recipe.calorieTotal }} 千卡</text>
         </view>
+        <text v-if="recipe.description" class="caption description">{{ recipe.description }}</text>
+        <navigator v-if="plan" class="row link linked" :url="'/pages/plan/week?startDate=' + plan.planDate">
+          <uni-icons type="calendar" size="17" color="#165b43" />
+          {{ plan.planDate === today() ? '今天' : plan.planDate.slice(5).replace('-', '/') }}{{ mealLabels[plan.mealSlot] }} · {{ plan.servings }} 人份
+          <uni-icons type="right" size="14" color="#165b43" />
+        </navigator>
       </view>
 
       <view class="card section">
         <view class="between portion-heading">
-          <view><view class="heading">准备食材</view><text class="caption">用量按库存可用批次汇总</text></view>
-          <view class="portion row"><button :disabled="servings <= 1 || busy" @tap="resize(-1)">−</button><text>{{ portions }} 人份</text><button :disabled="servings >= 20 || busy" @tap="resize(1)">+</button></view>
+          <text class="heading">准备食材</text>
+          <view v-if="!plan" class="portion row">
+            <button aria-label="减少一人份" :disabled="recipe.portionCount <= 1 || busy" @tap="resize(-1)">−</button>
+            <text>{{ recipe.portionCount }} 人份</text>
+            <button aria-label="增加一人份" :disabled="recipe.portionCount >= 20 || busy" @tap="resize(1)">+</button>
+          </view>
+          <text v-else class="caption">{{ recipe.portionCount }} 人份</text>
         </view>
+        <view v-if="loading" class="status caption">正在核对库存…</view>
+        <view v-else-if="!hasRequirements" class="status shortage">菜谱缺少必需用料，暂时无法扣减库存</view>
+        <view v-else-if="missing.length" class="status shortage">还缺 {{ missing.length }} 样，家里有的可以直接补录。</view>
+        <view v-else class="status ready row"><uni-icons type="checkbox-filled" color="#165b43" size="17" />食材已备齐，可以直接做</view>
         <view v-for="item in recipe.ingredients" :key="item.id" class="ingredient between">
-          <view class="flex"><text class="food-name">{{ item.foodName }}</text><text v-if="item.isOptional" class="caption"> 可选</text><text v-if="item.note" class="ingredient-note caption">{{ item.note }}</text></view>
-          <view class="amount"><text>{{ item.quantity }} {{ item.unit }}</text><text v-if="item.missingQuantity > 0" class="missing">缺 {{ item.missingQuantity }} {{ item.unit }}</text><text v-else class="ready">已备齐</text></view>
+          <view class="flex">
+            <view><text class="food-name">{{ item.foodName }}</text><text v-if="item.isOptional" class="caption"> · 可选</text></view>
+            <text v-if="item.note" class="ingredient-note caption">{{ item.note }}</text>
+          </view>
+          <view class="amount">
+            <text>{{ item.quantity }} {{ item.unit }}</text>
+            <text v-if="!item.isOptional && item.missingQuantity > 0" class="missing">缺 {{ item.missingQuantity }} {{ item.unit }}</text>
+          </view>
+          <button v-if="!item.isOptional && item.missingQuantity > 0" class="restock" :disabled="busy" @tap="recordStock({ foodId: item.foodId, foodName: item.foodName, quantity: item.missingQuantity, unit: item.unit })">补录</button>
         </view>
+        <view v-if="recipe.applianceRequired?.length" class="tools caption">需要 {{ recipe.applianceRequired.join('、') }}</view>
       </view>
 
-      <view class="section steps">
-        <view class="heading step-title">烹饪步骤</view>
-        <view v-for="step in recipe.steps" :key="step.id" class="step card">
-          <view class="row"><text class="step-number">{{ step.stepNo }}</text><text v-if="step.durationSec" class="badge muted">约 {{ Math.ceil(step.durationSec / 60) }} 分钟</text></view>
-          <image v-if="step.imgUrl" class="step-image" :src="step.imgUrl" mode="aspectFill" />
-          <text class="step-description">{{ step.description }}</text>
+      <view class="card steps">
+        <view class="between"><text class="heading">烹饪步骤</text><text v-if="recipe.steps.length" class="caption">共 {{ recipe.steps.length }} 步</text></view>
+        <view v-if="!recipe.steps.length" class="caption description">这道菜还没有烹饪步骤。</view>
+        <view v-for="step in recipe.steps" :key="step.id" class="step">
+          <text class="step-number">{{ step.stepNo }}</text>
+          <view class="flex">
+            <text class="step-description">{{ step.description }}</text>
+            <view v-if="step.durationSec" class="row caption duration"><uni-icons type="clock" color="#708274" size="15" />{{ durationText(step.durationSec) }}</view>
+            <image v-if="stepPhoto(step.imgUrl)" class="step-image" :src="stepPhoto(step.imgUrl)" mode="aspectFill" lazy-load />
+          </view>
         </view>
-      </view>
-
-      <view v-if="recipe.applianceRequired?.length" class="card section">
-        <view class="heading">需要的设备</view><view class="row facts"><text v-for="appliance in recipe.applianceRequired" :key="appliance" class="badge muted">{{ appliance }}</text></view>
       </view>
     </template>
   </view>
-  <view v-if="recipe" class="dock"><view class="actions"><button class="btn secondary small" :disabled="busy" @tap="chooseSlot">加入备餐</button><button class="btn primary" :disabled="busy" @tap="startCooking">开始烹饪</button></view></view>
+  <view v-if="recipe && !error && !scheduling" class="dock">
+    <view class="actions">
+      <button class="btn secondary" :disabled="busy" @tap="scheduling = true">{{ plan ? '另排一餐' : '加入餐单' }}</button>
+      <button v-if="missing.length" class="btn primary" :loading="!!buying" :disabled="busy" @tap="buy(recipe.id, recipe.portionCount)">采购缺料 · {{ missing.length }} 样</button>
+      <button v-else class="btn primary" :disabled="busy || !recipe.steps.length || !hasRequirements" :loading="starting" @tap="startCooking">{{ plan?.status === 'cooking' ? '继续烹饪' : '开始烹饪' }}</button>
+    </view>
+  </view>
+  <PlanEntry v-if="recipe && scheduling" :recipe="recipe" :servings="recipe.portionCount" :slot="plan?.mealSlot || selectedSlot" @close="scheduling = false" @saved="added" />
 </template>
 
 <style scoped>
-.cover { display: block; width: 100%; height: 440rpx; border-radius: 32rpx; background: #edf1e8; }
-.intro { padding: 28rpx 6rpx 12rpx; }
-.description { display: block; margin-top: 12rpx; line-height: 1.6; }
-.facts { flex-wrap: wrap; gap: 12rpx; margin-top: 20rpx; }
-.section { margin-top: 22rpx; }
-.portion-heading { align-items: center; }
-.portion { gap: 14rpx; padding: 8rpx; background: #f3f5ee; border-radius: 18rpx; font-size: 24rpx; }
-.portion button { width: 48rpx; height: 48rpx; border-radius: 14rpx; background: white; color: #145a43; font-size: 34rpx; line-height: 1; }
-.portion button[disabled] { opacity: .4; }
-.ingredient { gap: 16rpx; padding: 22rpx 0; border-bottom: 1px solid #edf0e9; }
-.ingredient:last-child { border-bottom: 0; }
-.food-name { font-weight: 600; }
-.ingredient-note { display: block; margin-top: 4rpx; }
+.cover { display: block; width: 100%; height: 370rpx; border-radius: 30rpx; background: #edf1e8; }
+.intro { padding: 24rpx 4rpx 4rpx; overflow-wrap: anywhere; }
+.facts { flex-wrap: wrap; gap: 12rpx 22rpx; margin-top: 14rpx; font-size: 25rpx; color: #536b5c; }
+.time { gap: 8rpx; color: #165b43; font-weight: 600; }
+.description { display: block; margin-top: 12rpx; line-height: 1.65; }
+.linked { gap: 8rpx; padding: 18rpx 0 0; }
+.section, .steps { margin-top: 24rpx; }
+.portion-heading { min-height: 60rpx; }
+.portion { gap: 12rpx; padding: 6rpx; background: #f0f4ed; border-radius: 18rpx; font-size: 25rpx; }
+.portion button { width: 64rpx; height: 60rpx; border-radius: 14rpx; background: white; color: #165b43; font-size: 36rpx; line-height: 60rpx; }
+.portion text { min-width: 94rpx; text-align: center; }
+.status { margin: 20rpx 0 6rpx; padding: 16rpx 20rpx; border-radius: 16rpx; font-size: 25rpx; }
+.shortage { color: #96490b; background: #fff1df; }
+.ready { gap: 10rpx; color: #165b43; background: #edf6ed; }
+.ingredient { gap: 20rpx; padding: 22rpx 0; border-bottom: 1px solid #edf0e9; }
+.ingredient:last-child { border-bottom: 0; padding-bottom: 0; }
+.food-name { font-weight: 600; overflow-wrap: anywhere; }
+.ingredient-note { display: block; margin-top: 4rpx; overflow-wrap: anywhere; }
 .amount { text-align: right; font-size: 27rpx; white-space: nowrap; }
-.missing, .ready { display: block; font-size: 23rpx; margin-top: 4rpx; }
-.missing { color: #ae590f; }
-.ready { color: #287650; }
-.step-title { margin: 0 0 18rpx 4rpx; }
-.step { margin-bottom: 16rpx; padding: 24rpx; }
-.step-number { display: inline-flex; align-items: center; justify-content: center; width: 48rpx; height: 48rpx; margin-right: 12rpx; border-radius: 50%; color: white; background: #145a43; font-weight: 650; }
-.step-image { display: block; width: 100%; height: 320rpx; margin: 18rpx 0 12rpx; border-radius: 18rpx; background: #edf1e8; }
-.step-description { display: block; margin-top: 14rpx; line-height: 1.7; }
+.missing { display: block; font-size: 23rpx; margin-top: 4rpx; color: #a04f13; }
+.restock { color: #165b43; background: #edf6ed; font-size: 25rpx; border-radius: 14rpx; padding: 14rpx 20rpx; }
+.tools { margin-top: 18rpx; }
+.step { display: flex; align-items: flex-start; gap: 20rpx; margin-top: 30rpx; }
+.step-number { width: 48rpx; line-height: 48rpx; text-align: center; color: #165b43; border-radius: 50%; background: #e8f2e8; font-weight: 650; }
+.step-description { display: block; line-height: 1.75; overflow-wrap: anywhere; }
+.duration { gap: 6rpx; margin-top: 8rpx; }
+.step-image { display: block; width: 100%; height: 310rpx; margin-top: 18rpx; border-radius: 18rpx; background: #edf1e8; }
+.actions .primary { flex: 1.35; }
 </style>

@@ -1,5 +1,6 @@
 package com.mealwise.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -17,8 +18,10 @@ public class Recipe {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String name;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
     private String cuisineType;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String mealType;
     private Integer cookingTime;
     private Integer difficulty;
@@ -27,7 +30,9 @@ public class Recipe {
     private List<String> tags;
     @TableField(typeHandler = JacksonTypeHandler.class)
     private List<String> applianceRequired;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String coverImg;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private BigDecimal calorieTotal;
     private String source;
     private Long createdBy;

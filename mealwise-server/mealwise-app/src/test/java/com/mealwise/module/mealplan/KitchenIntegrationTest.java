@@ -108,6 +108,22 @@ class KitchenIntegrationTest {
         assertThat(detail.at("/ingredients/0/quantity").decimalValue()).isEqualByComparingTo("1");
         assertThat(detail.at("/ingredients/0/missingQuantity").decimalValue()).isEqualByComparingTo("0.5");
         assertThat(data(get("/api/v1/recipes/1/ingredients").param("servings", "1"))).isEqualTo(detail.path("ingredients"));
+        var batch = data(get("/api/v1/recipes/ingredients").param("ids", "1,3,1," + privateId));
+        assertThat(batch.size()).isEqualTo(2);
+        assertThat(batch.path("1")).isEqualTo(data(get("/api/v1/recipes/1/ingredients")));
+        assertThat(batch.path("3")).isEqualTo(data(get("/api/v1/recipes/3/ingredients")));
+    }
+
+    @Test
+    void canOfferOneShortfallWithoutRelaxingAllergiesOrDefaultCoverage() throws Exception {
+        stock(userId, 42, "2", "个", today);
+        String endpoint = "/api/v1/recommend";
+        assertThat(data(get(endpoint))).isEmpty();
+        var near = data(get(endpoint).param("includeNearMatches", "true"));
+        assertThat(near.findValuesAsText("recipeId")).containsExactlyInAnyOrder("1", "3");
+        data(put("/api/v1/user/preference").contentType(APPLICATION_JSON).content("{\"allergyIds\":[1]}"));
+        assertThat(data(get(endpoint).param("includeNearMatches", "true")).findValuesAsText("recipeId"))
+                .containsExactly("3");
     }
 
     @Test

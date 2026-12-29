@@ -20,12 +20,12 @@
   ],
   "globalStyle": {
     "navigationBarTextStyle": "black",
-    "navigationBarBackgroundColor": "#F8F9F4",
-    "backgroundColor": "#F8F9F4"
+    "navigationBarBackgroundColor": "#F6F7F2",
+    "backgroundColor": "#F6F7F2"
   },
   "tabBar": {
-    "color": "#748078",
-    "selectedColor": "#145A43",
+    "color": "#627369",
+    "selectedColor": "#165B43",
     "backgroundColor": "#FFFFFF",
     "borderStyle": "white",
     "list": [

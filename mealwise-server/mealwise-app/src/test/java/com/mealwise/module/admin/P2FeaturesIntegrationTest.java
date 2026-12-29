@@ -178,6 +178,12 @@ class P2FeaturesIntegrationTest {
                 .contentType(APPLICATION_JSON).content(newFood)));
         long foodId = createdFood.required("id").asLong();
         assertThat(createdFood.required("name").asText()).isEqualTo("测试秋葵");
+        var cleared = ok(mvc.perform(put("/api/v1/food-items/{id}", foodId).header(AUTHORIZATION, adminAuth)
+                .contentType(APPLICATION_JSON).content("""
+                        {"name":"测试秋葵","category":"蔬菜","unitDefault":"克","fridgeDays":null}
+                        """)));
+        assertThat(cleared.required("fridgeDays").isNull()).isTrue();
+        assertThat(cleared.required("caloriesPer100g").isNull()).isTrue();
 
         var createdRecipe = ok(mvc.perform(post("/api/v1/recipes").header(AUTHORIZATION, adminAuth)
                 .contentType(APPLICATION_JSON)
@@ -189,6 +195,14 @@ class P2FeaturesIntegrationTest {
                         """.formatted(foodId))));
         long recipeId = createdRecipe.required("id").asLong();
         assertThat(createdRecipe.required("steps")).hasSize(2);
+        var revised = ok(mvc.perform(put("/api/v1/recipes/{id}", recipeId).header(AUTHORIZATION, adminAuth)
+                .contentType(APPLICATION_JSON).content("""
+                        {"name":"白灼测试秋葵","mealType":null,"calorieTotal":null,
+                         "ingredients":[{"foodId":%d,"quantity":200,"unit":"克"}],
+                         "steps":[{"description":"煮熟后装盘"}]}
+                        """.formatted(foodId))));
+        assertThat(revised.required("mealType").isNull()).isTrue();
+        assertThat(revised.required("calorieTotal").isNull()).isTrue();
 
         ok(mvc.perform(post("/api/v1/events").header(AUTHORIZATION, memberAuth)
                 .contentType(APPLICATION_JSON).content("{\"type\":\"recommend_view\",\"recipeId\":" + recipeId + "}")));

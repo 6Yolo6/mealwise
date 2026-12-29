@@ -1,5 +1,6 @@
 package com.mealwise.module.recipe;
 
+import static java.util.stream.Collectors.groupingBy;
 import static java.util.stream.Collectors.toMap;
 import static java.util.stream.Collectors.toSet;
 
@@ -52,6 +53,9 @@ public class RecipeServiceImpl implements RecipeService {
     private final Clock clock;
 
     private record FoodUnit(Long foodId, String unit) {
+    }
+
+    private record Stock(Map<Long, FoodItem> foods, List<Inventory> lots, Map<FoodUnit, BigDecimal> quantities) {
     }
 
     private LambdaQueryWrapper<Recipe> visibleTo(Long userId) {
@@ -107,13 +111,39 @@ public class RecipeServiceImpl implements RecipeService {
     @Transactional(rollbackFor = Exception.class)
     public Preparation prepare(Long userId, Long id, Integer servings, boolean lockStock) {
         var recipe = require(userId, id);
-        int base = Objects.requireNonNullElse(recipe.getServings(), 1);
-        int portions = Objects.requireNonNullElse(servings, base);
-        var rows = ingredients.selectList(Wrappers.<RecipeIngredient>lambdaQuery()
-                .eq(RecipeIngredient::getRecipeId, id).orderByAsc(RecipeIngredient::getIsOptional, RecipeIngredient::getId));
-        if (base < 1 || portions < 1 || portions > 20 || rows.isEmpty()) {
+        var rows = ingredientRows(List.of(id));
+        if (rows.isEmpty()) {
             throw new BizException(ErrorCode.INVALID_PARAM, "请检查菜谱份数和用料");
         }
+        return prepareRecipe(recipe, servings, rows, loadStock(userId, rows, lockStock));
+    }
+
+    @Override
+    public Map<Long, List<RecipeIngredientVO>> ingredientsForRecipes(Long userId, List<Long> ids) {
+        var menu = visible(userId, ids);
+        if (menu.isEmpty()) return Map.of();
+        var rows = ingredientRows(menu.keySet());
+        if (rows.isEmpty()) return Map.of();
+        var stock = loadStock(userId, rows, false);
+        var result = new HashMap<Long, List<RecipeIngredientVO>>();
+        var grouped = rows.stream().collect(groupingBy(RecipeIngredient::getRecipeId));
+        for (var entry : grouped.entrySet()) {
+            var recipe = menu.get(entry.getKey());
+            try {
+                result.put(recipe.getId(), prepareRecipe(recipe, null, entry.getValue(), stock).ingredients());
+            } catch (BizException invalidRecipe) {
+                if (invalidRecipe.getErrorCode() != ErrorCode.INVALID_PARAM) throw invalidRecipe;
+            }
+        }
+        return result;
+    }
+
+    private List<RecipeIngredient> ingredientRows(Collection<Long> ids) {
+        return ingredients.selectList(Wrappers.<RecipeIngredient>lambdaQuery().in(RecipeIngredient::getRecipeId, ids)
+                .orderByAsc(RecipeIngredient::getIsOptional, RecipeIngredient::getId));
+    }
+
+    private Stock loadStock(Long userId, List<RecipeIngredient> rows, boolean lockStock) {
         var foodIds = rows.stream().map(RecipeIngredient::getFoodId).collect(toSet());
         var names = foods.selectByIds(foodIds).stream().collect(toMap(FoodItem::getId, Function.identity()));
         var today = LocalDate.now(clock);
@@ -124,13 +154,23 @@ public class RecipeServiceImpl implements RecipeService {
         var lots = inventory.selectList(query);
         lots.sort(Comparator.comparing(Inventory::getExpireDate, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(Inventory::getId));
-        var remaining = new HashMap<FoodUnit, BigDecimal>();
+        var quantities = new HashMap<FoodUnit, BigDecimal>();
         for (var lot : lots) {
-            remaining.merge(new FoodUnit(lot.getFoodId(), lot.getUnit()), lot.getQuantity(), BigDecimal::add);
+            quantities.merge(new FoodUnit(lot.getFoodId(), lot.getUnit()), lot.getQuantity(), BigDecimal::add);
         }
+        return new Stock(names, lots, quantities);
+    }
+
+    private static Preparation prepareRecipe(Recipe recipe, Integer servings, List<RecipeIngredient> rows, Stock stock) {
+        int base = Objects.requireNonNullElse(recipe.getServings(), 1);
+        int portions = Objects.requireNonNullElse(servings, base);
+        if (base < 1 || portions < 1 || portions > 20) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "请检查菜谱份数和用料");
+        }
+        var remaining = new HashMap<>(stock.quantities());
         var lines = new ArrayList<RecipeIngredientVO>();
         for (var row : rows) {
-            var food = names.get(row.getFoodId());
+            var food = stock.foods().get(row.getFoodId());
             if (food == null || row.getQuantity().signum() <= 0 || !StringUtils.hasText(row.getUnit())
                     || !row.getUnit().equals(food.getUnitDefault())
                     && (food.getUnitOptions() == null || !food.getUnitOptions().contains(row.getUnit()))) {
@@ -147,7 +187,7 @@ public class RecipeServiceImpl implements RecipeService {
             lines.add(new RecipeIngredientVO(row.getId(), food.getId(), food.getName(), food.getCategory(), needed,
                     row.getUnit(), row.getIsOptional(), row.getSubstituteIds(), row.getNote(), available, missing));
         }
-        return new Preparation(recipe, portions, lines, lots);
+        return new Preparation(recipe, portions, lines, stock.lots());
     }
 
     @Override

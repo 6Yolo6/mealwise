@@ -32,12 +32,17 @@ public class InventoryController {
 
     @GetMapping
     public R<Page<InventoryVO>> list(@AuthenticationPrincipal Long userId,
-                                     @RequestParam(required = false) @Positive @Max(4) Integer status,
+                                     @RequestParam(required = false) @Positive @Max(5) Integer status,
                                      @RequestParam(required = false) @Size(max = 32) String category,
                                      @RequestParam(required = false) @Size(max = 64) String keyword,
                                      @RequestParam(defaultValue = "1") @Positive int page,
                                      @RequestParam(defaultValue = "20") @Positive @Max(100) int size) {
         return R.ok(service.list(userId, status, category, keyword, page, size));
+    }
+
+    @GetMapping("/overview")
+    public R<InventoryOverview> overview(@AuthenticationPrincipal Long userId) {
+        return R.ok(service.overview(userId));
     }
 
     @PostMapping

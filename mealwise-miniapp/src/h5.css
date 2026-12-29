@@ -1,0 +1,46 @@
+body, uni-app {
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  background: #f6f7f2;
+}
+uni-page-body uni-button::after { border: 0; pointer-events: none; }
+uni-button, uni-navigator, uni-picker, .uni-tabbar__item { cursor: pointer; }
+uni-button[disabled] { cursor: default; }
+uni-button:focus-visible, uni-navigator:focus-visible, .search:focus-within { outline: 2px solid #388164; outline-offset: 2px; }
+uni-app uni-page-head .uni-page-head { color: #172e24 !important; }
+uni-app uni-tabbar .uni-tabbar { border-top: 1px solid #e8ebe4; }
+uni-app uni-tabbar .uni-tabbar__label { font-size: 11px !important; font-weight: 500; }
+uni-page[data-page="pages/home/index"] > uni-page-head { display: none; }
+@media (min-width: 900px) {
+  uni-app.uni-app--showtabbar { --window-bottom: 0px !important; }
+  uni-app.uni-app--showtabbar > uni-page[type="tabBar"] { padding-top: 72px; }
+  uni-page[type="tabBar"] > uni-page-head { display: none; }
+  uni-app uni-tabbar.uni-tabbar-bottom .uni-tabbar {
+    top: 0;
+    bottom: auto;
+    height: 72px;
+    padding: 0 max(32px, calc((100vw - 1080px) / 2));
+    align-items: center;
+    gap: 12px;
+    border: 0;
+    border-bottom: 1px solid #e5ebe2;
+  }
+  uni-tabbar .uni-tabbar::before {
+    content: 'Mealwise';
+    font: 750 25px/1.5 'Segoe UI', sans-serif;
+    color: #165b43;
+    letter-spacing: -1px;
+    margin-right: auto;
+  }
+  uni-app uni-tabbar .uni-tabbar__item { flex: 0 0 100px; border-radius: 12px; }
+  uni-app uni-tabbar .uni-tabbar__item:hover { background: #f6f8f4; }
+  uni-app uni-tabbar .uni-tabbar__item:has(img[src$="-on.png"]) { background: #e6f1e9; }
+  uni-app uni-tabbar .uni-tabbar__bd { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 9px; height: 44px !important; }
+  uni-app uni-tabbar .uni-tabbar__icon { margin: 0; width: 22px !important; height: 22px !important; }
+  uni-app uni-tabbar .uni-tabbar__label { margin: 0 !important; font-size: 15px !important; font-weight: 600; }
+  uni-app.uni-app--showtabbar .screen { --window-bottom: 0px; }
+  uni-page[type="tabBar"] .screen { max-width: 720px; }
+  uni-app uni-page .dock { padding: 16px 32px; }
+  uni-app .dock .actions { max-width: 680px; }
+  uni-page-body .screen .shade, uni-page-body .screen .mask, uni-page-body .screen .overlay:not(.frame .overlay) { align-items: center; z-index: 1200; }
+  uni-page-body .screen .shade .panel, uni-page-body .screen .sheet { border-radius: 20px; max-height: 86vh; }
+}

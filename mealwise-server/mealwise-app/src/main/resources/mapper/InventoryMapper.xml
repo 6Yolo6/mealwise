@@ -19,11 +19,20 @@
         WHERE inventory.user_id = #{userId} AND inventory.deleted = 0
     </sql>
 
+    <select id="overview" resultType="com.mealwise.module.inventory.InventoryOverview">
+        SELECT COUNT(CASE WHEN state IN (1, 2) THEN 1 END) AS available,
+               COUNT(CASE WHEN state = 2 THEN 1 END) AS expiring,
+               COUNT(CASE WHEN state = 3 THEN 1 END) AS expired
+        FROM (SELECT <include refid="currentStatus"/> AS state FROM inventory
+              WHERE user_id = #{userId} AND deleted = 0) AS lots
+    </select>
+
     <select id="pageForUser" resultType="com.mealwise.module.inventory.InventoryVO">
         <include refid="inventoryWithFood"/>
-        <if test="status != null">
-            AND <include refid="currentStatus"/> = #{status}
-        </if>
+        <choose>
+            <when test="status == 5">AND <include refid="currentStatus"/> IN (1, 2)</when>
+            <when test="status != null">AND <include refid="currentStatus"/> = #{status}</when>
+        </choose>
         <if test="category != null and category != ''">
             AND COALESCE(food.category, '其他') = #{category}
         </if>
@@ -31,7 +40,9 @@
             AND (LOCATE(LOWER(#{keyword}), LOWER(COALESCE(inventory.custom_name, food.name))) > 0 OR
                  LOCATE(LOWER(#{keyword}), LOWER(CAST(food.aliases AS CHAR))) > 0)
         </if>
-        ORDER BY inventory.updated_at DESC, inventory.id DESC
+        ORDER BY
+        <if test="status == 5 or status == 2">inventory.expire_date IS NULL, inventory.expire_date,</if>
+        inventory.updated_at DESC, inventory.id DESC
     </select>
 
     <select id="expiring" resultType="com.mealwise.module.inventory.InventoryVO">

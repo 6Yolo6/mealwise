@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import {
   createFromRecommend, createPurchaseItem, createPurchaseList, deletePurchaseItem, deletePurchaseList,
-  getPurchaseLists, importPurchase, updatePurchaseItem, updatePurchaseList,
+  getPurchaseLists, importPurchase, takeRequestedList, updatePurchaseItem, updatePurchaseList,
 } from '@/api/purchase'
 import PurchaseItemEditor from '@/components/PurchaseItemEditor.vue'
 import PurchaseRecipes from '@/components/PurchaseRecipes.vue'
@@ -26,6 +26,7 @@ const title = ref('')
 const targetDate = ref('')
 const editing = ref<IPurchaseItem>()
 const collapsed = ref<string[]>([])
+const pendingOnly = ref(false)
 let version = 0
 
 const list = computed(() => lists.value.find(row => row.id === selected.value) || lists.value[0])
@@ -34,8 +35,13 @@ const pending = computed(() => items.value.filter(item => !item.isChecked))
 const ready = computed(() => items.value.length > 0 && !pending.value.length)
 const bought = computed(() => items.value.length - pending.value.length)
 const progress = computed(() => items.value.length ? Math.round(bought.value / items.value.length * 100) : 0)
-const unpriced = computed(() => items.value.filter(item => item.estPrice == null).length)
-const total = computed(() => Number(list.value?.totalEstPrice || 0).toFixed(2))
+const estimateCount = computed(() => items.value.filter(item => item.estPrice != null).length)
+const paid = computed(() => items.value.filter(item => item.actualPrice != null))
+const paidTotal = computed(() => {
+  const cents = paid.value.reduce((sum, item) => sum + Math.round(Number(item.actualPrice) * 100), 0)
+  return (cents / 100).toFixed(2)
+})
+const showPending = computed(() => !history.value && pendingOnly.value && pending.value.length > 0)
 const groups = computed(() => {
   const grouped = new Map<string, IPurchaseItem[]>()
   for (const item of items.value) {
@@ -44,9 +50,10 @@ const groups = computed(() => {
   }
   const order = new Set([...categories, ...grouped.keys()])
   return [...order].filter(name => grouped.has(name)).map(name => {
-    const rows = grouped.get(name)!
-    return { name, rows, bought: rows.filter(item => item.isChecked).length }
-  })
+    const all = grouped.get(name)!
+    const rows = showPending.value ? all.filter(item => !item.isChecked) : all
+    return { name, rows, total: all.length, bought: all.filter(item => item.isChecked).length }
+  }).filter(group => group.rows.length)
 })
 
 async function load(completed = history.value, preferred = selected.value) {
@@ -58,7 +65,9 @@ async function load(completed = history.value, preferred = selected.value) {
     const result = await getPurchaseLists(completed ? 'done' : 'active')
     if (attempt !== version) return
     lists.value = result
-    selected.value = result.find(row => row.id === preferred)?.id || result[0]?.id
+    const id = result.find(row => row.id === preferred)?.id ?? result[0]?.id
+    if (id !== selected.value) select(id)
+    if (!pending.value.length) pendingOnly.value = false
   } catch (reason) {
     if (attempt === version) error.value = notify(reason)
   } finally {
@@ -67,8 +76,14 @@ async function load(completed = history.value, preferred = selected.value) {
   }
 }
 
-function select(id: number) {
+function select(id?: number) {
   selected.value = id
+  collapsed.value = []
+  pendingOnly.value = false
+}
+
+function filterPending() {
+  pendingOnly.value = !pendingOnly.value
   collapsed.value = []
 }
 
@@ -137,6 +152,10 @@ function toggle(item: IPurchaseItem) {
   change(async () => {
     const result = await updatePurchaseItem(item.listId, item.id, { isChecked: !item.isChecked })
     Object.assign(item, result)
+    if (ready.value) {
+      pendingOnly.value = false
+      collapsed.value = []
+    }
   })
 }
 
@@ -167,12 +186,18 @@ function moveToInventory() {
 }
 
 onShow(() => {
-  sheet.value = undefined
-  collapsed.value = []
-  selected.value = undefined
-  load(false)
+  const requested = takeRequestedList()
+  if (requested !== undefined) {
+    sheet.value = undefined
+    select(requested)
+    uni.pageScrollTo({ scrollTop: 0, duration: 0 })
+    void load(false, requested)
+  } else if (!busy.value && !sheet.value) void load()
 })
-onPullDownRefresh(() => load())
+onPullDownRefresh(() => {
+  if (busy.value || sheet.value) uni.stopPullDownRefresh()
+  else void load()
+})
 </script>
 
 <template>
@@ -200,26 +225,33 @@ onPullDownRefresh(() => load())
       </template>
     </view>
     <view v-else class="stack">
-      <scroll-view v-if="lists.length > 1" class="pills choices" scroll-x>
-        <button v-for="row in lists" :key="row.id" :class="{ active: row.id === list.id }" class="pill ellipsis" :disabled="busy" @tap="select(row.id)">{{ row.title }}</button>
+      <scroll-view v-if="lists.length > 1" class="pills choices" scroll-x :scroll-into-view="'list-' + list.id" :show-scrollbar="false">
+        <button v-for="row in lists" :id="'list-' + row.id" :key="row.id" :class="{ active: row.id === list.id }" class="pill ellipsis" :disabled="busy" @tap="select(row.id)">{{ row.title }}</button>
       </scroll-view>
       <view class="summary card">
         <view class="between">
-          <text class="heading ellipsis flex">{{ list.title }}</text>
+          <text class="heading list-name flex">{{ list.title }}</text>
           <button v-if="!history" class="edit-list" :disabled="busy" @tap="openList(true)">编辑清单</button>
           <text v-else class="badge">已入库</text>
         </view>
         <text v-if="list.targetDate" class="date">计划采购日 {{ list.targetDate }}</text>
-        <view class="between balance">
-          <view><text>预估总价</text><view class="price">¥{{ total }}</view></view>
-          <view class="counts"><text class="number">{{ bought }}</text> / {{ items.length }} 项已购</view>
-        </view>
-        <view class="track"><view class="progress" :style="{ width: progress + '%' }" /></view>
-        <text v-if="unpriced" class="date">{{ unpriced }} 项未估价，暂未计入总价</text>
+        <template v-if="items.length">
+          <view class="between balance">
+            <view class="row status"><uni-icons v-if="ready" type="checkbox-filled" size="21" color="#165b43" />{{ ready ? '已全部买齐' : '还要买 ' + pending.length + ' 项' }}</view>
+            <text class="caption">已购 {{ bought }} / {{ items.length }} 项</text>
+          </view>
+          <view class="track"><view class="progress" :style="{ width: progress + '%' }" /></view>
+          <view v-if="paid.length || estimateCount" class="row amounts">
+            <text v-if="paid.length">{{ paid.length === items.length ? '实付总计' : paid.length + ' 项实付' }} ¥{{ paidTotal }}</text>
+            <text v-if="estimateCount">{{ estimateCount === items.length ? '预估总价' : estimateCount + ' 项预估' }} ¥{{ Number(list.totalEstPrice || 0).toFixed(2) }}</text>
+          </view>
+        </template>
       </view>
       <view v-if="!history" class="between tools">
-        <button class="row link" @tap="sheet = 'recipes'"><uni-icons type="list" size="18" color="#116549" />按菜谱新建</button>
-        <button v-if="pending.length" class="row link" @tap="sheet = 'markets'"><uni-icons type="cart" size="18" color="#116549" />去超市采购</button>
+        <button class="row link" :disabled="busy" @tap="sheet = 'recipes'"><uni-icons type="list" size="18" color="#116549" />按菜谱新建</button>
+        <button v-if="pending.length && (bought || showPending)" class="row link" :disabled="busy" @tap="filterPending">
+          <uni-icons :type="showPending ? 'checkbox-filled' : 'circle'" size="17" color="#165b43" />只看待买
+        </button>
       </view>
       <view v-if="!items.length" class="empty card">
         <text class="heading">清单还是空的</text>
@@ -228,17 +260,17 @@ onPullDownRefresh(() => load())
       <view v-for="group in groups" :key="group.name" class="card group">
         <button class="between group-head" @tap="toggleGroup(group.name)">
           <view class="row"><image class="icon" :src="foodIcon(group.name)" mode="aspectFit" />{{ group.name }}</view>
-          <view class="row caption">{{ group.bought }}/{{ group.rows.length }}<uni-icons :type="collapsed.includes(group.name) ? 'bottom' : 'top'" size="15" color="#6e8477" /></view>
+          <view class="row caption">{{ group.bought }}/{{ group.total }}<uni-icons :type="collapsed.includes(group.name) ? 'bottom' : 'top'" size="15" color="#6e8477" /></view>
         </button>
         <view v-if="!collapsed.includes(group.name)">
           <view v-for="item in group.rows" :key="item.id" class="row entry">
-            <button v-if="!history" class="tick" :disabled="busy" :aria-label="(item.isChecked ? '取消已购' : '标记已购') + item.foodName" @tap="toggle(item)">
+            <button v-if="!history" class="tick" role="checkbox" :aria-checked="!!item.isChecked" :disabled="busy" :aria-label="(item.isChecked ? '取消已购' : '标记已购') + item.foodName" @tap="toggle(item)">
               <view class="check" :class="{ active: item.isChecked }"><uni-icons v-if="item.isChecked" type="checkmarkempty" size="16" color="#ffffff" /></view>
             </button>
             <view class="between flex details" @tap="!history && !busy && openItem(item)">
               <view class="flex">
-                <view class="name ellipsis" :class="{ crossed: !history && item.isChecked }">{{ item.foodName }}</view>
-                <view v-if="item.note" class="caption ellipsis">{{ item.note }}</view>
+                <view class="name" :class="{ crossed: !history && item.isChecked }">{{ item.foodName }}</view>
+                <view v-if="item.note" class="caption note">{{ item.note }}</view>
               </view>
               <view class="amount">
                 <text>{{ item.quantity }} {{ item.unit }}</text>
@@ -254,7 +286,7 @@ onPullDownRefresh(() => load())
         <view class="actions">
           <button class="btn secondary" :disabled="busy" @tap="openItem()">添加食材</button>
           <button v-if="ready" class="btn primary" :disabled="busy" @tap="moveToInventory">一键入库</button>
-          <button v-else-if="pending.length" class="btn primary" :disabled="busy" @tap="sheet = 'markets'">去买菜 · {{ pending.length }} 项</button>
+          <button v-else-if="pending.length" class="btn primary" :disabled="busy" @tap="sheet = 'markets'"><uni-icons type="cart" color="#fff" size="19" />去买菜 · {{ pending.length }} 项</button>
         </view>
       </view>
     </view>
@@ -281,9 +313,9 @@ onPullDownRefresh(() => load())
 <style scoped>
 .intro { margin: 20rpx 0 28rpx; }
 .tabs { display: flex; padding: 8rpx; gap: 6rpx; border-radius: 22rpx; background: #eaf0e8; }
-.tabs button { min-width: 126rpx; min-height: 64rpx; padding: 0 20rpx; color: #65756b; border-radius: 16rpx; font-size: 27rpx; font-weight: 550; }
+.tabs button { min-width: 126rpx; min-height: max(36px, 68rpx); padding: 0 20rpx; color: #516659; border-radius: 16rpx; font-size: 27rpx; font-weight: 550; }
 .tabs button.active { color: #174d39; background: #fff; box-shadow: 0 3rpx 12rpx rgba(31, 62, 43, .08); font-weight: 650; }
-.create { gap: 6rpx; white-space: nowrap; }
+.create { gap: 6rpx; white-space: nowrap; min-height: 80rpx; }
 .welcome { padding-top: 48rpx; }
 .welcome .heading { display: block; margin-bottom: 6rpx; }
 .welcome .caption { display: block; max-width: 470rpx; margin: 10rpx auto 32rpx; }
@@ -291,29 +323,30 @@ onPullDownRefresh(() => load())
 .blank { display: block; margin: 24rpx auto 0; }
 .choices { margin: 0 0 16rpx; }
 .choices .pill { max-width: 280rpx; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
-.summary { padding: 30rpx; }
-.edit-list { flex-shrink: 0; padding: 10rpx 18rpx; border-radius: 16rpx; color: #176348; background: #eef4e9; font-size: 24rpx; }
-.date { display: block; margin-top: 10rpx; color: #768378; font-size: 24rpx; }
-.balance { margin-top: 24rpx; align-items: flex-end; color: #6f7c71; font-size: 25rpx; }
-.price { margin-top: 4rpx; color: #1b4936; font-size: 44rpx; font-weight: 700; letter-spacing: -.5rpx; }
-.counts { padding-bottom: 7rpx; font-size: 24rpx; }
-.number { color: #26744f; font-size: 30rpx; font-weight: 700; }
-.track { height: 10rpx; margin-top: 20rpx; overflow: hidden; border-radius: 10rpx; background: #edf0e9; }
-.progress { height: 100%; border-radius: inherit; background: #91bd56; transition: width .2s ease; }
-.tools { margin: 6rpx 4rpx 14rpx; }
-.tools .link { gap: 7rpx; padding: 12rpx 6rpx; }
+.summary { padding: 24rpx 28rpx 28rpx; }
+.list-name, .note, .name { overflow-wrap: anywhere; }
+.list-name { font-size: 35rpx; }
+.edit-list { flex-shrink: 0; min-height: 68rpx; padding: 0 18rpx; border-radius: 16rpx; color: #176348; background: #eef4e9; font-size: 25rpx; }
+.date { display: block; margin-top: 8rpx; color: #627369; font-size: 25rpx; }
+.balance { margin-top: 24rpx; }
+.status { font-size: 29rpx; color: #165b43; font-weight: 600; gap: 8rpx; }
+.amounts { margin-top: 18rpx; gap: 6rpx 24rpx; flex-wrap: wrap; color: #465f50; font-size: 25rpx; }
+.track { height: 12rpx; margin-top: 16rpx; overflow: hidden; border-radius: 10rpx; background: #e9eee5; }
+.progress { height: 100%; border-radius: inherit; background: #35855d; transition: width .2s ease; }
+.tools { margin: 4rpx; }
+.tools .link { gap: 8rpx; min-height: 82rpx; padding: 0 6rpx; }
 .group { padding: 12rpx 24rpx 4rpx; }
 .group-head { width: 100%; min-height: 74rpx; text-align: left; font-weight: 600; }
 .group-head > .row { gap: 12rpx; }
 .group-head .icon { width: 38rpx; height: 38rpx; }
 .group-head .caption { gap: 8rpx; }
 .entry { min-height: 104rpx; border-top: 1px solid #edf0e9; }
-.tick { display: flex; width: 62rpx; min-height: 90rpx; flex-shrink: 0; align-items: center; justify-content: flex-start; }
-.entry .check { width: 40rpx; height: 40rpx; }
-.details { min-height: 102rpx; gap: 10rpx; }
-.entry .name { max-width: 280rpx; color: #283f32; font-size: 28rpx; font-weight: 550; }
-.entry .name.crossed { color: #9ba59b; text-decoration: line-through; }
-.entry .amount { min-width: 110rpx; color: #31483a; text-align: right; font-size: 26rpx; }
+.tick { display: flex; width: max(44px, 86rpx); margin-left: -20rpx; min-height: max(44px, 98rpx); flex-shrink: 0; align-items: center; justify-content: center; }
+.entry .check { width: max(21px, 44rpx); height: max(21px, 44rpx); }
+.details { min-height: max(44px, 102rpx); gap: 12rpx; padding: 16rpx 0; }
+.entry .name { color: #243e30; font-size: 30rpx; font-weight: 550; }
+.entry .name.crossed { color: #718175; text-decoration: line-through; }
+.entry .amount { min-width: 110rpx; max-width: 46%; overflow-wrap: anywhere; color: #31483a; text-align: right; font-size: 27rpx; }
 .entry .amount .caption { font-size: 22rpx; }
 .empty-actions { gap: 12rpx; }
 .empty-actions .btn { min-width: 0; padding: 0 16rpx; }
@@ -322,6 +355,6 @@ onPullDownRefresh(() => load())
 .choose-date { min-height: 86rpx; border-bottom: 1px solid #edf0e9; }
 .choose-date .link { gap: 8rpx; }
 .reset { display: block; margin-top: 12rpx; text-align: right; }
-.actions { margin-top: 26rpx; }
-.dock { padding-top: 16rpx; }
+.choose-date ~ .actions { margin-top: 26rpx; }
+.dock .secondary { flex: 0 0 38%; }
 </style>

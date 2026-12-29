@@ -47,6 +47,18 @@ public class InventoryServiceImpl implements InventoryService {
 
     @Override
     @Transactional(readOnly = true)
+    public InventoryOverview overview(Long userId) {
+        var ownerId = households.inventoryOwner(userId);
+        var today = LocalDate.now(clock);
+        var soon = today.plusDays(EXPIRING_DAYS);
+        var overview = queries.overview(ownerId, today, soon);
+        var next = queries.pageForUser(new Page<>(1, 3, false), ownerId, 5, null, null, today, soon);
+        overview.setItems(next.getRecords());
+        return overview;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Page<InventoryVO> list(Long userId, Integer status, String category, String keyword, int page, int size) {
         LocalDate today = LocalDate.now(clock);
         return queries.pageForUser(new Page<>(page, size), households.inventoryOwner(userId), status,

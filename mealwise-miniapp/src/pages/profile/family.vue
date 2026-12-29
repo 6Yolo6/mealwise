@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import {
   createHousehold, createHouseholdInvite, getHousehold, joinHousehold,
@@ -9,24 +9,33 @@ import { notify } from '@/utils/request'
 
 const household = ref<IHousehold | null>(null)
 const invite = ref<IHouseholdInvite | null>(null)
-const loading = ref(false)
+const loading = ref(true)
+const error = ref('')
 const busy = ref(false)
 const houseName = ref('')
 const joinCode = ref('')
+const code = computed(() => joinCode.value.replace(/\s/g, '').toUpperCase())
+const validCode = computed(() => /^[A-F0-9]{16}$/.test(code.value))
 
 async function load() {
   loading.value = true
+  error.value = ''
   try {
     const res = await getHousehold()
+    const previousMembers = new Set(household.value?.members.map(member => member.userId))
+    if (!res?.owner || res.name !== household.value?.name || res.members.some(member => !previousMembers.has(member.userId))) {
+      invite.value = null
+    }
     household.value = res?.name ? res : null
   } catch (reason) {
-    notify(reason)
+    error.value = reason instanceof Error ? reason.message : '家庭信息加载失败'
   } finally {
     loading.value = false
   }
 }
 
 async function onCreate() {
+  if (busy.value || loading.value) return
   const name = houseName.value.trim()
   if (!name) return notify('请先给家庭厨房起个名字')
   busy.value = true
@@ -42,11 +51,11 @@ async function onCreate() {
 }
 
 async function onJoin() {
-  const code = joinCode.value.trim()
-  if (!/^[a-fA-F0-9]{16}$/.test(code)) return notify('请输入 16 位有效邀请码')
+  if (busy.value || loading.value) return
+  if (!validCode.value) return notify('请输入 16 位有效邀请码')
   busy.value = true
   try {
-    household.value = await joinHousehold(code)
+    household.value = await joinHousehold(code.value)
     joinCode.value = ''
     uni.showToast({ title: '已加入共享冰箱' })
   } catch (reason) {
@@ -57,13 +66,11 @@ async function onJoin() {
 }
 
 async function onInvite() {
+  if (busy.value || loading.value) return
   busy.value = true
   try {
     invite.value = await createHouseholdInvite()
-    uni.setClipboardData({
-      data: invite.value.code,
-      success: () => uni.showToast({ title: '邀请码已复制' }),
-    })
+    copyCode()
   } catch (reason) {
     notify(reason)
   } finally {
@@ -73,13 +80,19 @@ async function onInvite() {
 
 function copyCode() {
   if (!invite.value) return
-  uni.setClipboardData({ data: invite.value.code, success: () => uni.showToast({ title: '已复制邀请码' }) })
+  uni.setClipboardData({
+    data: invite.value.code,
+    success: () => uni.showToast({ title: '已复制邀请码' }),
+    fail: () => notify('复制失败，可长按邀请码手动复制'),
+  })
 }
 
 function onRemove(memberId: number, nickname: string) {
+  if (busy.value || loading.value) return
   uni.showModal({
     title: '移出成员',
     content: `确定将「${nickname}」移出共享冰箱吗？`,
+    confirmText: '移出',
     confirmColor: '#b44130',
     success: async res => {
       if (!res.confirm) return
@@ -98,9 +111,11 @@ function onRemove(memberId: number, nickname: string) {
 }
 
 function onLeave() {
+  if (busy.value || loading.value) return
   const isOwner = Boolean(household.value?.owner)
   uni.showModal({
     title: isOwner ? '解散家庭冰箱' : '退出家庭冰箱',
+    confirmText: isOwner ? '解散' : '退出',
     content: isOwner ? '解散后成员将恢复使用各自独立库存，原库存保留在主理人账号下。' : '退出后将恢复使用您个人的独立库存。',
     confirmColor: '#b44130',
     success: async res => {
@@ -120,23 +135,22 @@ function onLeave() {
   })
 }
 
-onShow(load)
+onShow(() => { if (!busy.value) void load() })
 </script>
 
 <template>
   <view class="screen">
-    <view class="banner">
-      <view class="banner-tag">P2 · 家庭协同</view>
-      <view class="banner-title">共享同一个冰箱</view>
-      <text class="banner-sub">家人录入与烹饪扣减实时同步，告别重复买菜与食材过期。</text>
-    </view>
-
     <view v-if="loading" class="empty caption">正在加载家庭信息…</view>
+    <view v-else-if="error" class="card empty">
+      <view class="heading">暂时无法查看家庭信息</view>
+      <text class="caption">{{ error }}</text>
+      <button class="btn secondary" @tap="load">重新加载</button>
+    </view>
 
     <template v-else-if="household">
       <view class="card house-card">
         <view class="between">
-          <view>
+          <view class="flex house-name">
             <view class="heading">{{ household.name }}</view>
             <text class="caption">共 {{ household.members.length }} 位成员共享同一库存</text>
           </view>
@@ -145,10 +159,10 @@ onShow(load)
 
         <view class="member-list">
           <view v-for="member in household.members" :key="member.userId" class="between member-row">
-            <view class="row member-left">
-              <view class="member-avatar">{{ member.nickname.slice(0, 1) }}</view>
-              <view>
-                <view class="member-name">{{ member.nickname }} <text v-if="member.owner" class="badge owner-badge">主理人</text></view>
+            <view class="row member-left flex">
+              <view class="member-avatar">{{ member.nickname?.slice(0, 1) || '家' }}</view>
+              <view class="flex">
+                <view class="member-name">{{ member.nickname || '家庭成员' }} <text v-if="member.owner" class="badge owner-badge">主理人</text></view>
                 <text class="caption">ID {{ member.userId }}</text>
               </view>
             </view>
@@ -164,11 +178,12 @@ onShow(load)
 
       <view v-if="household.owner" class="card invite-card">
         <view class="heading">邀请家人加入</view>
-        <text class="caption">一次性 16 位邀请码，使用后自动失效，安全防泄漏。</text>
-        <view v-if="invite" class="code-box between" @tap="copyCode">
-          <text class="code-text">{{ invite.code }}</text>
-          <text class="link">点击复制</text>
+        <text class="caption">邀请码 30 分钟内有效，仅可使用一次。重新生成后，旧码失效。</text>
+        <view v-if="invite" class="code-box between">
+          <text class="code-text" user-select>{{ invite.code }}</text>
+          <button class="link" @tap="copyCode">复制</button>
         </view>
+        <text v-if="invite" class="caption">有效至 {{ invite.expiresAt.replace('T', ' ').slice(5, 16) }}</text>
         <button class="btn primary invite-btn" :loading="busy" :disabled="busy" @tap="onInvite">
           <uni-icons type="personadd" color="#fff" size="20" />{{ invite ? '重新生成邀请码' : '生成一次性邀请码' }}
         </button>
@@ -183,31 +198,25 @@ onShow(load)
       <view class="card action-card">
         <view class="heading">创建家庭冰箱</view>
         <text class="caption">创建后可将您的现有库存共享给受邀家人。</text>
-        <view class="field"><input v-model="houseName" maxlength="32" placeholder="例如：阳光小厨、温暖的家" /></view>
-        <button class="btn primary" :loading="busy" :disabled="busy" @tap="onCreate">创建共享冰箱</button>
+        <view class="field"><input v-model="houseName" :disabled="busy" :maxlength="32" placeholder="输入家庭名称" confirm-type="done" @confirm="onCreate" /></view>
+        <button class="btn primary" :disabled="busy || !houseName.trim()" @tap="onCreate">创建共享冰箱</button>
       </view>
 
       <view class="card action-card">
         <view class="heading">加入家人的冰箱</view>
-        <text class="caption">粘贴家人发送的 16 位邀请码即可同步库存。</text>
-        <view class="field"><input v-model="joinCode" maxlength="16" placeholder="输入 16 位邀请码" /></view>
-        <button class="btn secondary" :loading="busy" :disabled="busy" @tap="onJoin">立即加入</button>
+        <text class="caption">加入后使用主理人的库存，退出后可恢复个人库存。</text>
+        <view class="field"><input v-model="joinCode" :disabled="busy" :maxlength="48" placeholder="粘贴家人发送的 16 位邀请码" confirm-type="done" @confirm="onJoin" /></view>
+        <view v-if="code && !validCode" class="caption code-tip">邀请码由 16 位数字或字母 A–F 组成</view>
+        <button class="btn secondary" :disabled="busy || !validCode" @tap="onJoin">加入家庭冰箱</button>
       </view>
     </template>
   </view>
 </template>
 
 <style scoped>
-.banner {
-  padding: 36rpx 32rpx;
-  border-radius: 32rpx;
-  background: linear-gradient(135deg, #145a43 0%, #207657 100%);
-  color: #fff;
-  margin-bottom: 24rpx;
-}
-.banner-tag { display: inline-block; padding: 6rpx 16rpx; border-radius: 999px; background: rgba(229, 244, 118, 0.2); color: #e5f476; font-size: 22rpx; font-weight: 600; }
-.banner-title { font-size: 38rpx; font-weight: 700; margin: 14rpx 0 8rpx; }
-.banner-sub { color: #d9ecdf; font-size: 24rpx; }
+.house-name, .member-name { word-break: break-all; }
+.code-tip { margin: -8rpx 0 20rpx; color: #945719; }
+.code-box .link { padding: 12rpx; }
 .house-card, .invite-card, .action-card { margin-bottom: 22rpx; }
 .member-list { margin-top: 22rpx; border-top: 1px solid #edf1ea; }
 .member-row { padding: 20rpx 0; border-bottom: 1px solid #edf1ea; }

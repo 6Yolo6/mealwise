@@ -41,11 +41,11 @@ async function login() {
 <template>
   <main class="login">
     <section class="login-card">
+      <span class="brand-mark" aria-hidden="true">M</span>
       <h1>Mealwise 管理员登录</h1>
-      <p>使用后端签发的管理员登录凭证。</p>
-      <el-form @submit.prevent="login">
+      <el-form label-position="top" size="large" @submit.prevent="login">
         <el-form-item label="登录凭证">
-          <el-input v-model="credential" type="password" show-password autocomplete="off" placeholder="粘贴管理员登录凭证" :disabled="busy" />
+          <el-input v-model="credential" type="password" show-password autocomplete="off" placeholder="粘贴管理员登录凭证" :disabled="busy" @input="error = ''" />
         </el-form-item>
         <p v-if="error" role="alert" class="error">{{ error }}</p>
         <el-button native-type="submit" type="primary" :disabled="!credential.trim()" :loading="busy">登录</el-button>
@@ -55,9 +55,10 @@ async function login() {
 </template>
 
 <style scoped>
-.login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
-.login-card { width: min(100%, 460px); border-radius: 24px; background: white; padding: 36px; box-shadow: 0 12px 36px #143f3012; }
-h1 { font-size: 24px; margin: 0 0 16px; }
-p { color: #6c7f74; line-height: 1.6; }
-.error { color: #b44130; }
+.login { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 16px; }
+.login-card { width: min(100%, 420px); border: 1px solid var(--line); border-radius: 18px; background: white; padding: clamp(22px, 6vw, 36px); }
+.brand-mark { background: #153f33; color: #dcec9d; width: 42px; height: 42px; }
+h1 { font-size: 23px; margin: 16px 0 26px; }
+.el-button { width: 100%; margin-top: 6px; }
+.error { color: var(--el-color-danger); margin-bottom: 10px; }
 </style>

@@ -50,6 +50,7 @@ export interface RecipeDetail extends Recipe {
     quantity: number
     unit: string
     isOptional: number
+    substituteIds: number[] | null
     note: string | null
   }[]
   steps: {
@@ -78,6 +79,7 @@ export interface RecipeInput {
     quantity: number
     unit: string
     isOptional: boolean
+    substituteIds: number[]
     note: string | null
   }[]
   steps: {

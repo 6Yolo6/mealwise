@@ -1,6 +1,6 @@
 import type { IPage } from '@/types'
 import type {
-  ILeftover, ILeftoverInput, IMealPlan, IPlanInput, IRecipe, IRecipeDetail,
+  ILeftover, ILeftoverInput, IMealPlan, IPlanInput, IRecipe, IRecipeDetail, IRecipeIngredient,
   LeftoverStatus, MealSlot, PlanStatus,
 } from '@/types/kitchen'
 import { request } from '@/utils/request'
@@ -24,6 +24,11 @@ export function getRecipe(id: number, servings?: number) {
   return request<IRecipeDetail>(`/recipes/${id}`, 'GET', servings ? { servings } : {})
 }
 
+export function getRecipeIngredients(ids: number[]): Promise<Record<number, IRecipeIngredient[]>> {
+  if (!ids.length) return Promise.resolve({})
+  return request('/recipes/ingredients', 'GET', { ids: ids.join(',') })
+}
+
 export function listPlans(startDate: string, endDate: string) {
   return request<IMealPlan[]>('/meal-plans', 'GET', { startDate, endDate })
 }
@@ -37,7 +42,11 @@ export function getPlan(id: number) {
 }
 
 export function updatePlanStatus(id: number, status: PlanStatus, leftover?: Pick<ILeftoverInput, 'description' | 'quantityDesc' | 'storageType' | 'expireDate'>) {
-  return request<IMealPlan>(`/meal-plans/${id}/status`, 'PUT', { status, ...leftover })
+  const payload = leftover ? {
+    status, leftoverDesc: leftover.description, quantityDesc: leftover.quantityDesc,
+    storageType: leftover.storageType, expireDate: leftover.expireDate,
+  } : { status }
+  return request<IMealPlan>(`/meal-plans/${id}/status`, 'PUT', payload)
 }
 
 export function deletePlan(id: number) {

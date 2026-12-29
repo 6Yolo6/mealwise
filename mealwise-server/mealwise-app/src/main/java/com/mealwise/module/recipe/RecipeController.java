@@ -5,6 +5,7 @@ import com.mealwise.common.result.R;
 import com.mealwise.entity.Recipe;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.util.List;
@@ -36,6 +37,13 @@ public class RecipeController {
                                   @RequestParam(defaultValue = "1") @Positive int page,
                                   @RequestParam(defaultValue = "20") @Positive @Max(100) int size) {
         return R.ok(service.search(userId, keyword, mealType, tag, page, size));
+    }
+
+    @GetMapping("/ingredients")
+    public R<Map<Long, List<RecipeIngredientVO>>> ingredientsForRecipes(
+            @AuthenticationPrincipal Long userId,
+            @RequestParam @Size(min = 1, max = 20) List<@NotNull @Positive Long> ids) {
+        return R.ok(service.ingredientsForRecipes(userId, ids));
     }
 
     @GetMapping("/{id}")

@@ -5,7 +5,8 @@ import { exportWeeklyReportPdf, getWeeklyNutrition, type IWeeklyNutrition } from
 import { notify } from '@/utils/request'
 
 const report = ref<IWeeklyNutrition>()
-const loading = ref(false)
+const loading = ref(true)
+const error = ref('')
 const exporting = ref(false)
 const activeIndex = ref(6)
 
@@ -17,7 +18,7 @@ const maxCalories = computed(() => {
 const activeDay = computed(() => report.value?.daily[activeIndex.value])
 
 function barHeight(calories: number) {
-  const ratio = Math.min(1, Math.max(0.06, (Number(calories) || 0) / maxCalories.value))
+  const ratio = Math.min(1, Math.max(0, (Number(calories) || 0) / maxCalories.value))
   return `${Math.round(ratio * 100)}%`
 }
 
@@ -27,19 +28,26 @@ function shortDay(dateStr: string) {
 
 async function load() {
   loading.value = true
+  error.value = ''
   try {
+    const selectedDate = activeDay.value?.date
     report.value = await getWeeklyNutrition()
+    const previous = report.value.daily.findIndex(day => day.date === selectedDate)
+    if (previous >= 0) {
+      activeIndex.value = previous
+      return
+    }
     const lastWithMeals = [...report.value.daily].reverse().findIndex(d => d.mealsCount > 0)
     activeIndex.value = lastWithMeals >= 0 ? report.value.daily.length - 1 - lastWithMeals : report.value.daily.length - 1
   } catch (reason) {
-    notify(reason)
+    error.value = reason instanceof Error ? reason.message : '暂时无法获取营养统计'
   } finally {
     loading.value = false
   }
 }
 
 async function onExportPdf() {
-  if (exporting.value) return
+  if (exporting.value || loading.value || !report.value) return
   exporting.value = true
   try {
     await exportWeeklyReportPdf(report.value?.startDate)
@@ -57,11 +65,22 @@ onShow(load)
 <template>
   <view class="screen">
     <view v-if="loading && !report" class="empty caption">正在统计近 7 天营养数据…</view>
-    <template v-else-if="report">
+    <view v-if="error" class="card empty load-error">
+      <view class="heading">{{ report ? '刷新失败，正在显示上次统计' : '暂时无法查看营养统计' }}</view>
+      <text class="caption">{{ error }}</text>
+      <button class="btn secondary" @tap="load">重新加载</button>
+    </view>
+    <template v-if="report">
+      <view v-if="!report.totalMeals" class="card empty no-meals">
+        <view class="heading">近 7 天还没有完成的餐次</view>
+        <text class="caption">完成烹饪后，这里会汇总餐次和营养估算。</text>
+        <navigator class="btn primary" open-type="switchTab" url="/pages/recommend/index">去选菜谱</navigator>
+      </view>
+      <template v-else>
       <view class="hero-card">
         <view class="between">
           <view>
-            <text class="hero-label">近 7 天日均摄入</text>
+            <text class="hero-label">近 7 天日均热量估算</text>
             <view class="hero-kcal">{{ report.avgDailyCalories }} <text class="hero-unit">kcal / 天</text></view>
           </view>
           <view class="hero-badge">{{ report.totalMeals }} 餐已完成</view>
@@ -79,7 +98,7 @@ onShow(load)
         </view>
 
         <view class="bars">
-          <view
+          <button
             v-for="(day, index) in report.daily"
             :key="day.date"
             class="bar-col"
@@ -91,7 +110,7 @@ onShow(load)
               <view class="bar-fill" :class="{ zero: day.calories <= 0 }" :style="{ height: barHeight(day.calories) }" />
             </view>
             <text class="bar-date">{{ shortDay(day.date) }}</text>
-          </view>
+          </button>
         </view>
 
         <view v-if="activeDay" class="day-detail between">
@@ -102,7 +121,7 @@ onShow(load)
         </view>
       </view>
 
-      <view class="card macro-card">
+      <view v-if="report.totalProtein || report.totalFat || report.totalCarb" class="card macro-card">
         <view class="heading">三大营养素供能占比</view>
         <text class="caption">按已完成的备餐记录与标准食材营养表汇总</text>
 
@@ -131,12 +150,14 @@ onShow(load)
         </view>
       </view>
 
+      <view v-else class="card macro-card caption">已完成的餐次缺少营养素数据，暂时无法计算供能占比。</view>
+      </template>
       <view class="card export-card between">
         <view class="flex">
           <view class="heading">饮食与冰箱周报 PDF</view>
           <text class="caption">包含 7 天餐单、热量营养明细与浪费率统计</text>
         </view>
-        <button class="btn primary small export-btn" :loading="exporting" :disabled="exporting" @tap="onExportPdf">
+        <button class="btn primary small export-btn" :loading="exporting" :disabled="exporting || loading" @tap="onExportPdf">
           <uni-icons type="download" color="#fff" size="18" />导出 PDF
         </button>
       </view>
@@ -145,6 +166,8 @@ onShow(load)
 </template>
 
 <style scoped>
+.load-error, .no-meals { margin-bottom: 22rpx; }
+.load-error { padding-block: 32rpx; }
 .hero-card {
   padding: 36rpx 32rpx;
   border-radius: 34rpx;
@@ -159,7 +182,7 @@ onShow(load)
 .hero-period { margin-top: 20rpx; padding-top: 18rpx; border-top: 1px solid rgba(255, 255, 255, 0.16); font-size: 23rpx; color: #d6eadc; }
 .chart-card, .macro-card, .export-card { margin-bottom: 22rpx; }
 .bars { display: flex; align-items: flex-end; justify-content: space-between; gap: 10rpx; height: 290rpx; margin: 28rpx 0 22rpx; padding: 10rpx 4rpx 0; }
-.bar-col { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 10rpx; }
+.bar-col { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 10rpx; }
 .bar-val { font-size: 20rpx; color: #66786d; min-height: 28rpx; font-variant-numeric: tabular-nums; }
 .bar-track { width: 34rpx; flex: 1; background: #eff3ec; border-radius: 999px; display: flex; align-items: flex-end; overflow: hidden; }
 .bar-fill { width: 100%; border-radius: 999px; background: linear-gradient(180deg, #43a378 0%, #145a43 100%); transition: height .25s ease; }

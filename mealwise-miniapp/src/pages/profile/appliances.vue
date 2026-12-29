@@ -10,6 +10,7 @@ const appliances = ref<IUserAppliance[]>([])
 const available = computed(() => common.filter(name => !appliances.value.some(item => item.appliance === name)))
 const loading = ref(true)
 const busy = ref(false)
+const adding = ref(false)
 const error = ref('')
 const appliance = ref('')
 const brand = ref('')
@@ -21,18 +22,20 @@ async function load() {
   try {
     appliances.value = await getAppliances()
   } catch (reason) {
-    error.value = notify(reason)
+    error.value = reason instanceof Error ? reason.message : '设备加载失败'
   } finally {
     loading.value = false
   }
 }
 
 async function add() {
-  const name = appliance.value.trim()
+  const input = appliance.value.trim()
+  const name = input === '空气炸锅' ? '气炸锅' : input === '电饭煲' ? '电饭锅' : input
   if (busy.value) return
   if (!name) return notify('请先选择或填写设备名称')
   if (appliances.value.some(item => item.appliance === name)) return notify('这台设备已添加过了')
   busy.value = true
+  adding.value = true
   try {
     const added = await createAppliance({ appliance: name, brand: brand.value.trim(), model: model.value.trim() })
     appliances.value.unshift(added)
@@ -40,10 +43,12 @@ async function add() {
     brand.value = ''
     model.value = ''
     uni.showToast({ title: '设备已添加' })
+    uni.pageScrollTo({ scrollTop: 0, duration: 200 })
   } catch (reason) {
     notify(reason)
   } finally {
     busy.value = false
+    adding.value = false
   }
 }
 
@@ -75,7 +80,7 @@ onLoad(load)
     <template v-else>
       <view class="card">
         <view class="between"><text class="heading">我的设备</text><text class="count">{{ appliances.length }} 台</text></view>
-        <view class="caption intro">只推荐用现有设备就能做的菜。</view>
+        <view v-if="appliances.length" class="caption intro">推荐会根据已添加的设备筛选菜谱。</view>
         <view v-for="item in appliances" :key="item.id" class="row device">
           <view class="symbol"><uni-icons type="checkmarkempty" color="#16573c" size="21" /></view>
           <view class="flex">
@@ -91,12 +96,12 @@ onLoad(load)
         <view v-if="available.length" class="choices">
           <button v-for="name in available" :key="name" class="choice" :class="{ selected: appliance === name }" :disabled="busy" @tap="appliance = name">{{ name }}</button>
         </view>
-        <view class="field"><text>设备名称</text><input v-model="appliance" :disabled="busy" :maxlength="64" placeholder="选择常用设备或输入名称" /></view>
+        <view class="field"><text>设备名称</text><input v-model="appliance" :disabled="busy" :maxlength="64" placeholder="选择常用设备或输入名称" confirm-type="done" @confirm="add" /></view>
         <view class="row attributes">
           <view class="field flex"><text>品牌</text><input v-model="brand" :disabled="busy" :maxlength="64" placeholder="选填" /></view>
           <view class="field flex"><text>型号</text><input v-model="model" :disabled="busy" :maxlength="64" placeholder="选填" confirm-type="done" @confirm="add" /></view>
         </view>
-        <button class="btn primary" :disabled="busy || !appliance.trim()" @tap="add"><uni-icons type="plusempty" color="#fff" size="18" />添加到厨房</button>
+        <button class="btn primary" :loading="adding" :disabled="busy || !appliance.trim()" @tap="add"><uni-icons v-if="!adding" type="plusempty" color="#fff" size="18" />添加到厨房</button>
       </view>
     </template>
   </view>
@@ -111,7 +116,7 @@ onLoad(load)
 .name { font-weight: 600; word-break: break-all; }
 .details { margin-top: 4rpx; word-break: break-all; }
 .remove { width: 72rpx; line-height: 72rpx; }
-.tip { gap: 14rpx; padding: 18rpx; color: #765d32; background: #fff9df; border-radius: 16rpx; font-size: 24rpx; }
+.tip { margin-top: 18rpx; gap: 14rpx; padding: 18rpx; color: #765d32; background: #fff9df; border-radius: 16rpx; font-size: 24rpx; }
 .choices { display: flex; flex-wrap: wrap; gap: 14rpx; padding-top: 22rpx; }
 .choice { min-width: calc((100% - 42rpx) / 4); font-size: 25rpx; border-radius: 20rpx; padding: 17rpx 14rpx; color: #41604c; background: #f0f3eb; }
 .selected { background: #175740; color: white; font-weight: 600; }

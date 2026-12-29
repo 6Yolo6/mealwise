@@ -1,5 +1,4 @@
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
 
 export interface ApiEnvelope<T> {
   code: number
@@ -22,7 +21,7 @@ export async function ensureAdminToken(): Promise<string> {
     throw new Error('请使用管理员登录凭证登录')
   }
   loginPromise ??= axios
-    .post<ApiEnvelope<{ token: string }>>('/api/v1/auth/dev-login')
+    .post<ApiEnvelope<{ token: string }>>('/api/v1/auth/dev-login', null, { timeout: 15000 })
     .then(res => {
       if (res.data.code !== 0 || !res.data.data?.token) {
         throw new Error(res.data.msg || '管理员登录失败')
@@ -45,9 +44,7 @@ http.interceptors.response.use(
   response => {
     const payload = response.data as ApiEnvelope<unknown>
     if (payload && typeof payload.code === 'number' && payload.code !== 0) {
-      const err = new Error(payload.msg || '请求失败')
-      ElMessage.error(err.message)
-      return Promise.reject(err)
+      return Promise.reject(new Error(payload.msg || '请求失败，请重试'))
     }
     return response
   },
@@ -60,11 +57,19 @@ http.interceptors.response.use(
       original.headers.Authorization = `Bearer ${token}`
       return http(original)
     }
-    const msg = error.response?.data?.msg || error.message || '网络请求失败'
-    ElMessage.error(msg)
     return Promise.reject(error)
   }
 )
+
+export function requestError(reason: unknown): string {
+  if (axios.isAxiosError(reason)) {
+    if (reason.response?.data?.msg) return reason.response.data.msg
+    if (reason.response?.status === 403) return '当前账号没有管理员权限'
+    if (reason.code === 'ECONNABORTED') return '连接超时，请稍后重试'
+    return '无法连接服务，请检查网络和后端服务后重试'
+  }
+  return reason instanceof Error ? reason.message : '请求失败，请重试'
+}
 
 export async function unwrap<T>(promise: Promise<{ data: ApiEnvelope<T> }>): Promise<T> {
   const res = await promise

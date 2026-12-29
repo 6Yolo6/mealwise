@@ -179,7 +179,10 @@ function Stop-MiniappDev {
 
 function Show-MealwiseStatus {
     $backendOk = Test-MealwiseBackend
-    Write-Output "Backend (127.0.0.1:$BackendPort): $(if ($backendOk) { 'UP' } else { 'DOWN' })"
+    Write-Output "Backend HTTP (127.0.0.1:$BackendPort): $(if ($backendOk) { 'UP' } else { 'DOWN' })"
+    if (Get-Command docker -ErrorAction SilentlyContinue) {
+        & docker compose --project-directory $projectRoot ps -a --format '{{.Service}}: {{.State}} {{.Health}}' mysql redis minio
+    }
 
     $miniappProcs = @(Get-MiniappDevProcess)
     if ($miniappProcs.Count -gt 0) {
@@ -216,6 +219,15 @@ function Show-MealwiseStatus {
 }
 
 function Start-MealwiseBackend {
+    & docker compose --project-directory $projectRoot start mysql redis minio
+    if ($LASTEXITCODE -ne 0) { throw 'Start the MySQL, Redis and MinIO containers first. See README.md.' }
+    $deadline = (Get-Date).AddSeconds(45)
+    do {
+        $ready = @(& docker compose --project-directory $projectRoot ps --format '{{.Service}}:{{.State}}:{{.Health}}' mysql redis minio)
+        if ($ready -contains 'mysql:running:healthy' -and $ready -contains 'redis:running:healthy' -and $ready -match '^minio:running:') { break }
+        if ((Get-Date) -ge $deadline) { throw "Mealwise dependencies are not ready. Check docker compose ps -a. $ready" }
+        Start-Sleep -Seconds 1
+    } while ($true)
     if (Test-MealwiseBackend) {
         Write-Output "Backend already running at http://127.0.0.1:$BackendPort"
         return
@@ -237,11 +249,6 @@ function Start-MealwiseBackend {
         }
     }
     if (-not $javaPath) { throw 'Set JAVA_HOME to a JDK 21 installation.' }
-    Push-Location $projectRoot
-    try {
-        & docker compose start mysql redis minio
-        if ($LASTEXITCODE -ne 0) { throw 'Start the MySQL, Redis and MinIO containers first. See README.md.' }
-    } finally { Pop-Location }
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
     $arguments = @('-jar', ('"' + $jar + '"'), '--spring.profiles.active=dev,local-vision',
         "--server.port=$BackendPort", '--server.address=127.0.0.1')

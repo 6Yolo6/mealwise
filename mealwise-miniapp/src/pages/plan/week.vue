@@ -2,215 +2,310 @@
 import { computed, ref } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { deletePlan, generateWeek, listPlans, mealLabels, planLabels, plusDays, recipeCover, updatePlanStatus } from '@/api/kitchen'
-import type { IMealPlan, MealSlot, PlanStatus } from '@/types/kitchen'
+import { getPreference } from '@/api/user'
+import type { IMealPlan, IPlanRecord } from '@/types/kitchen'
 import { today } from '@/utils/food'
 import { notify } from '@/utils/request'
+import FinishMeal from '../recipe/FinishMeal.vue'
+import { openCooking } from '../recipe/kitchen'
+import PlanEntry from './PlanEntry.vue'
 
-const monday = (value: string) => plusDays(value, -(new Date(`${value}T00:00:00Z`).getUTCDay() + 6) % 7)
-const startDate = ref(monday(today()))
-const weekRange = computed(() => `${startDate.value.replace(/-/g, '.')} — ${plusDays(startDate.value, 6).replace(/-/g, '.')}`)
+const weekDays = ['一', '二', '三', '四', '五', '六', '日']
+const selected = ref(today())
+const currentDay = ref(today())
+const startDate = computed(() => {
+  const weekday = new Date(selected.value + 'T00:00:00Z').getUTCDay()
+  return plusDays(selected.value, -((weekday + 6) % 7))
+})
+const endDate = computed(() => plusDays(startDate.value, 6))
+const weekRange = computed(() => {
+  const start = startDate.value.replace(/-/g, '.')
+  const end = endDate.value.replace(/-/g, '.')
+  return start + ' – ' + (start.slice(0, 4) === end.slice(0, 4) ? end.slice(5) : end)
+})
 const plans = ref<IMealPlan[]>([])
-const loading = ref(false)
+const loading = ref(true)
 const generating = ref(false)
 const error = ref('')
+const generationError = ref('')
+const expanded = ref(false)
+const overview = ref(false)
+const adding = ref(false)
 const servings = ref('2')
 const timeBudgetMin = ref('30')
 const timeBudgetWeekend = ref('45')
 const pending = ref<IMealPlan>()
-const leftoverDesc = ref('')
-const quantityDesc = ref('')
-const storageType = ref<'fresh' | 'fridge' | 'freeze'>('fridge')
-const expireDate = ref(plusDays(today(), 1))
 const saving = ref(false)
-const days = computed(() => Array.from({ length: 7 }, (_, index) => {
+const changing = ref(false)
+const busy = computed(() => generating.value || changing.value || saving.value)
+const days = computed(() => weekDays.map((label, index) => {
   const date = plusDays(startDate.value, index)
-  return { date, rows: plans.value.filter(row => row.planDate === date) }
+  const rows = plans.value.filter(row => row.planDate === date)
+  return { date, label, rows, finished: rows.filter(row => row.status === 'done').length }
 }))
-const todayText = today()
+const visibleDays = computed(() => overview.value ? days.value : days.value.filter(day => day.date === selected.value))
+let version = 0
 
 async function load() {
+  const request = ++version
   loading.value = true
   error.value = ''
   try {
-    plans.value = await listPlans(startDate.value, plusDays(startDate.value, 6))
+    const result = await listPlans(startDate.value, endDate.value)
+    if (request === version) plans.value = result
   } catch (reason) {
-    error.value = notify(reason)
+    if (request === version) error.value = reason instanceof Error ? reason.message : '餐单暂时无法加载'
   } finally {
-    loading.value = false
-    uni.stopPullDownRefresh()
+    if (request === version) {
+      loading.value = false
+      uni.stopPullDownRefresh()
+    }
   }
 }
 
-async function changeWeek(offset: number) {
-  startDate.value = plusDays(startDate.value, 7 * offset)
-  await load()
+function selectDate(date: string) {
+  if (busy.value) return
+  const previous = startDate.value
+  selected.value = date
+  overview.value = false
+  if (previous !== startDate.value) {
+    plans.value = []
+    generationError.value = ''
+    void load()
+  }
+}
+
+function addFor(date: string) {
+  selected.value = date
+  adding.value = true
+}
+
+function added(plan: IPlanRecord) {
+  selected.value = plan.planDate
+  overview.value = false
+  adding.value = false
+  void load()
 }
 
 async function fillWeek() {
+  if (busy.value || loading.value) return
   const people = Number(servings.value)
   const weekday = Number(timeBudgetMin.value)
   const weekend = Number(timeBudgetWeekend.value)
-  if (!Number.isInteger(people) || people < 1 || people > 20 || !Number.isInteger(weekday) || weekday < 1 || weekday > 1440
-    || !Number.isInteger(weekend) || weekend < 1 || weekend > 1440) {
-    notify('请填写有效的人数和时间上限')
+  if (!Number.isInteger(people) || people < 1 || people > 20) {
+    generationError.value = '每餐人数请填 1 到 20 的整数。'
+    return
+  }
+  if (![weekday, weekend].every(time => Number.isInteger(time) && time >= 1 && time <= 1440)) {
+    generationError.value = '用时上限请填 1 到 1440 分钟的整数。'
     return
   }
   generating.value = true
+  generationError.value = ''
   try {
+    const before = plans.value.length
     plans.value = await generateWeek(startDate.value, { servings: people, timeBudgetMin: weekday, timeBudgetWeekend: weekend })
-    uni.showToast({ title: '本周餐次已补齐' })
+    const count = plans.value.length - before
+    expanded.value = false
+    uni.showToast({ title: count > 0 ? '已安排 ' + count + ' 道菜' : '本周餐次已排满', icon: 'none' })
   } catch (reason) {
-    notify(reason)
+    generationError.value = reason instanceof Error ? reason.message : '生成失败，请稍后重试。'
   } finally {
     generating.value = false
   }
 }
 
-function startCook(row: IMealPlan) {
-  change(row, 'cooking')
+function finished(recorded: boolean) {
+  pending.value = undefined
+  uni.showToast({ title: recorded ? '已扣减库存并记录剩菜' : '已完成，库存已扣减', icon: 'none' })
+  void load()
 }
 
-function finishCook(row: IMealPlan) {
-  pending.value = row
-  leftoverDesc.value = ''
-  quantityDesc.value = ''
-  expireDate.value = plusDays(today(), 1)
-}
-
-async function saveDone() {
-  const row = pending.value
-  if (!row || saving.value) return
-  saving.value = true
+async function change(row: IMealPlan, action: 'skip' | 'remove') {
+  if (busy.value) return
+  const skip = action === 'skip'
+  const response = await uni.showModal({
+    title: skip ? '跳过这道菜？' : '从餐单中移除？',
+    content: row.planDate + ' ' + mealLabels[row.mealSlot] + ' · ' + row.recipeName + (skip ? '。跳过后保留记录，库存照旧。' : ''),
+    confirmText: skip ? '跳过' : '移除', confirmColor: skip ? '#165b43' : '#b44130',
+  })
+  if (!response.confirm || busy.value) return
+  changing.value = true
   try {
-    await updatePlanStatus(row.id, 'done', leftoverDesc.value.trim() ? {
-      description: leftoverDesc.value.trim(), quantityDesc: quantityDesc.value.trim(), storageType: storageType.value, expireDate: expireDate.value,
-    } : undefined)
-    pending.value = undefined
-    uni.showToast({ title: leftoverDesc.value.trim() ? '已完成并记录剩菜' : '烹饪完成' })
+    if (skip) await updatePlanStatus(row.id, 'skipped')
+    else await deletePlan(row.id)
+    uni.removeStorageSync('mealwise:cooking:' + row.id)
     await load()
   } catch (reason) {
     notify(reason)
   } finally {
-    saving.value = false
+    changing.value = false
   }
 }
 
-async function change(row: IMealPlan, status: PlanStatus) {
-  try {
-    await updatePlanStatus(row.id, status)
-    uni.showToast({ title: status === 'cooking' ? '开始烹饪' : '已跳过此餐' })
-    await load()
-  } catch (reason) {
-    notify(reason)
-  }
+function openRecipe(row: IMealPlan) {
+  uni.navigateTo({ url: '/pages/recipe/detail?id=' + row.recipeId + '&planId=' + row.id + '&slot=' + row.mealSlot })
 }
-
-function remove(row: IMealPlan) {
-  uni.showModal({ title: '删除备餐', content: `确定移除“${row.recipeName}”吗？`, success: async result => {
-    if (!result.confirm) return
-    try { await deletePlan(row.id); await load() } catch (reason) { notify(reason) }
-  } })
-}
-
-function openRecipe(id: number) { uni.navigateTo({ url: `/pages/recipe/detail?id=${id}` }) }
-function openLeftovers() { uni.navigateTo({ url: '/pages/leftover/list' }) }
 
 onLoad(query => {
-  if (typeof query?.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.startDate)) startDate.value = monday(query.startDate)
+  const date = query?.startDate
+  if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && plusDays(date, 0) === date) {
+    selected.value = date
+  }
+  void getPreference().then(preference => {
+    if (expanded.value) return
+    timeBudgetMin.value = String(preference.timeBudgetMin || 30)
+    timeBudgetWeekend.value = String(preference.timeBudgetWeekend || 45)
+  }).catch(() => undefined)
 })
-onShow(load)
-onPullDownRefresh(load)
+onShow(() => {
+  currentDay.value = today()
+  if (!busy.value) void load()
+})
+onPullDownRefresh(() => {
+  if (busy.value || adding.value || pending.value) uni.stopPullDownRefresh()
+  else void load()
+})
 </script>
 
 <template>
-  <view class="screen has-dock">
-    <view class="between head"><view><view class="title">一周备餐</view><text class="caption">安排一日三餐，烹饪完成时自动扣减库存</text></view><button class="link" @tap="openLeftovers">我的剩菜 ›</button></view>
-    <view class="weekbar card between">
-      <button class="week-nav" @tap="changeWeek(-1)"><uni-icons type="left" size="18" color="#145a43" /></button>
-      <view class="flex week-range">{{ weekRange }}</view>
-      <button class="week-nav" @tap="changeWeek(1)"><uni-icons type="right" size="18" color="#145a43" /></button>
+  <view class="screen">
+    <view class="between head">
+      <view class="title">一周餐单</view>
+      <navigator class="link row" url="/pages/leftover/list">我的剩菜<uni-icons type="right" size="15" color="#165b43" /></navigator>
     </view>
-    <view class="card generator">
-      <view class="between"><view><view class="heading">智能补齐空餐次</view><text class="caption">保留已安排的餐次，优先使用临期食材</text></view><uni-icons type="sparkles" size="22" color="#bd9131" /></view>
-      <view class="row inputs">
-        <label><text class="caption">每餐人数</text><input v-model="servings" type="number" /></label>
-        <label><text class="caption">工作日分钟</text><input v-model="timeBudgetMin" type="number" /></label>
-        <label><text class="caption">周末分钟</text><input v-model="timeBudgetWeekend" type="number" /></label>
+    <view class="card calendar">
+      <view class="between weekbar">
+        <button aria-label="上一周" class="week-nav" :disabled="busy" @tap="selectDate(plusDays(selected, -7))"><uni-icons type="left" size="18" color="#165b43" /></button>
+        <picker mode="date" :value="selected" :disabled="busy" @change="selectDate($event.detail.value)">
+          <view class="row week-range">{{ weekRange }} <uni-icons type="down" size="14" color="#627467" /></view>
+        </picker>
+        <button aria-label="下一周" class="week-nav" :disabled="busy" @tap="selectDate(plusDays(selected, 7))"><uni-icons type="right" size="18" color="#165b43" /></button>
       </view>
-      <button class="btn primary small" :loading="generating" :disabled="generating" @tap="fillWeek">为本周生成安排</button>
+      <view class="row dates">
+        <button v-for="day in days" :key="day.date" class="date" :class="{ active: !overview && day.date === selected, today: day.date === currentDay }" :disabled="busy" @tap="selectDate(day.date)">
+          <text class="weekday">{{ day.date === currentDay ? '今' : day.label }}</text>
+          <text class="date-num">{{ Number(day.date.slice(-2)) }}</text>
+          <view class="dot" :class="{ filled: !!day.rows.length }" />
+        </button>
+      </view>
+      <view class="between calendar-footer">
+        <button class="link" :disabled="busy" @tap="overview = !overview">{{ overview ? '只看当天' : '查看整周' }}</button>
+        <button v-if="selected !== currentDay" class="link" :disabled="busy" @tap="selectDate(currentDay)">回到今天</button>
+        <text v-else-if="!loading && !error" class="caption">本周 {{ plans.length }} 道菜</text>
+      </view>
     </view>
-
-    <view v-if="error" class="card empty"><view class="heading">计划暂时无法加载</view><text class="caption">{{ error }}</text><button class="btn secondary small" @tap="load">重新加载</button></view>
-    <view v-else-if="loading && !plans.length" class="empty caption">正在读取本周安排…</view>
-    <view v-else class="days">
-      <view v-for="(day, index) in days" :key="day.date" class="day-block">
-        <view class="day-heading between"><view class="row"><text class="day-title">{{ day.date === todayText ? '今天' : '周' + '一二三四五六日'[(index + 1) % 7] }}</text><text class="caption">{{ day.date.slice(5).replace('-', '/') }}</text></view><text class="caption">{{ day.rows.length }} 餐</text></view>
-        <view v-if="!day.rows.length" class="empty-day caption">还没有安排</view>
+    <view v-if="error" class="card empty"><view class="heading">餐单暂时无法加载</view><text class="caption">{{ error }}</text><button class="btn secondary small" @tap="load">重新加载</button></view>
+    <view v-else-if="loading" class="empty caption">正在读取本周安排…</view>
+    <template v-else>
+      <view class="generator">
+        <button class="between generate-head" :disabled="busy" @tap="expanded = !expanded">
+          <view class="row"><uni-icons type="calendar" color="#9a4d10" size="18" />补齐本周空餐次</view>
+          <uni-icons :type="expanded ? 'up' : 'down'" size="16" color="#965722" />
+        </button>
+        <view v-if="expanded" class="generator-form">
+          <text class="caption">为这周的早、午、晚餐选菜，保留已有安排。</text>
+          <view class="row inputs">
+            <label><text>每餐人数</text><input v-model="servings" type="number" :maxlength="2" :disabled="busy" /></label>
+            <label><text>工作日 / 分钟</text><input v-model="timeBudgetMin" type="number" :maxlength="4" :disabled="busy" /></label>
+            <label><text>周末 / 分钟</text><input v-model="timeBudgetWeekend" type="number" :maxlength="4" :disabled="busy" /></label>
+          </view>
+          <view v-if="generationError" class="generation-error">{{ generationError }}</view>
+          <button class="btn primary small" :loading="generating" :disabled="busy" @tap="fillWeek">生成本周餐单</button>
+        </view>
+      </view>
+      <view v-for="day in visibleDays" :key="day.date" class="day-block">
+        <view class="day-heading between">
+          <view class="row">
+            <text class="heading">{{ day.date === currentDay ? '今天' : '周' + day.label }}</text>
+            <text class="caption">{{ day.date.slice(5).replace('-', '/') }}<template v-if="day.finished"> · 已完成 {{ day.finished }} 道</template></text>
+          </view>
+          <button class="row link add" :disabled="busy" @tap="addFor(day.date)"><uni-icons type="plusempty" color="#165b43" size="16" />选菜</button>
+        </view>
+        <view v-if="!day.rows.length" class="card blank" :class="{ compact: overview }">
+          <text class="caption">这天还没有安排</text>
+          <button v-if="!overview" class="btn secondary small" @tap="addFor(day.date)">选一道菜</button>
+        </view>
         <view v-for="row in day.rows" :key="row.id" class="meal card">
-          <image class="meal-cover" :src="recipeCover(row.recipeId, row.coverImg)" mode="aspectFill" @tap="openRecipe(row.recipeId)" />
-          <view class="meal-body flex">
-            <view class="between"><text class="badge muted">{{ mealLabels[row.mealSlot as MealSlot] || row.mealSlot }}</text><text class="badge" :class="{ warn: row.status === 'cooking', muted: row.status === 'skipped' || row.status === 'done' }">{{ planLabels[row.status] }}</text></view>
-            <view class="meal-name" @tap="openRecipe(row.recipeId)">{{ row.recipeName }}</view>
-            <text class="caption">{{ row.servings }} 人份<template v-if="row.cookingTime"> · {{ row.cookingTime }} 分钟</template></text>
-            <view class="row meal-actions">
-              <button v-if="row.status === 'planned'" class="btn secondary small" @tap="startCook(row)">开始烹饪</button>
-              <button v-if="row.status === 'cooking'" class="btn primary small" @tap="finishCook(row)">完成烹饪</button>
-              <button v-if="row.status === 'planned' || row.status === 'cooking'" class="text-action" @tap="change(row, 'skipped')">跳过</button>
-              <button v-if="row.status === 'planned' || row.status === 'skipped'" class="text-action danger-text" @tap="remove(row)">移除</button>
+          <button class="row meal-body" @tap="openRecipe(row)">
+            <image class="meal-cover" :src="recipeCover(row.recipeId, row.coverImg)" mode="aspectFill" lazy-load />
+            <view class="flex">
+              <view class="row badges">
+                <text class="slot">{{ mealLabels[row.mealSlot] }}</text>
+                <text v-if="row.status !== 'planned'" class="badge" :class="{ warn: row.status === 'cooking', muted: row.status === 'skipped' }">{{ planLabels[row.status] }}</text>
+              </view>
+              <view class="meal-name">{{ row.recipeName }}</view>
+              <view class="caption">{{ row.servings }} 人份<template v-if="row.cookingTime"> · {{ row.cookingTime }} 分钟</template></view>
+            </view>
+            <uni-icons type="right" color="#829386" size="17" />
+          </button>
+          <view v-if="row.status !== 'done'" class="between meal-actions">
+            <view class="row options">
+              <button v-if="row.status !== 'skipped'" class="text-action" :disabled="busy" @tap="change(row, 'skip')">跳过</button>
+              <button v-if="row.status !== 'cooking'" class="text-action remove" :disabled="busy" @tap="change(row, 'remove')">移除</button>
+            </view>
+            <view v-if="row.status !== 'skipped'" class="row options">
+              <button v-if="row.status === 'cooking'" class="btn secondary small" :disabled="busy" @tap="openCooking(row.id)">继续烹饪</button>
+              <button v-if="row.status === 'cooking'" class="btn primary small" :disabled="busy" @tap="pending = row">完成烹饪</button>
+              <button v-else class="btn primary small" :disabled="busy" @tap="openCooking(row.id)">开始烹饪</button>
             </view>
           </view>
         </view>
       </view>
-    </view>
+    </template>
   </view>
-
+  <PlanEntry v-if="adding" :date="selected" @close="adding = false" @saved="added" />
   <view v-if="pending" class="overlay">
     <view class="backdrop" @tap="!saving && (pending = undefined)" />
     <view class="sheet" @tap.stop>
-      <view class="between"><view class="heading">完成烹饪</view><button class="close" :disabled="saving" @tap="pending = undefined">×</button></view>
-      <text class="caption helper">保存后会按临期先出的顺序扣减共享库存。可选填写剩菜记录。</text>
-      <view class="form-row"><text class="caption">剩菜描述</text><input v-model="leftoverDesc" maxlength="256" placeholder="例如：番茄炒蛋" /></view>
-      <view v-if="leftoverDesc.trim()" class="form-row"><text class="caption">剩余份量</text><input v-model="quantityDesc" maxlength="64" placeholder="例如：半碗" /></view>
-      <view v-if="leftoverDesc.trim()" class="form-row"><text class="caption">保存方式</text><view class="storage row"><button v-for="(label, value) in { fridge: '冷藏', freeze: '冷冻', fresh: '常温' }" :key="value" class="pill" :class="{ active: storageType === value }" @tap="storageType = value as 'fridge' | 'freeze' | 'fresh'">{{ label }}</button></view></view>
-      <view v-if="leftoverDesc.trim()" class="form-row between"><text class="caption">预计吃完</text><picker mode="date" :value="expireDate" :start="today()" :end="plusDays(today(), 30)" @change="expireDate = $event.detail.value"><text class="date-picker">{{ expireDate }} ›</text></picker></view>
-      <button class="btn primary submit" :loading="saving" :disabled="saving" @tap="saveDone">完成并扣减库存</button>
+      <FinishMeal :plan="pending" @busy="saving = $event" @close="pending = undefined" @done="finished" />
     </view>
   </view>
 </template>
 
 <style scoped>
-.head { margin: 14rpx 0 26rpx; align-items: end; }
-.head .caption { display: block; margin-top: 8rpx; }
-.weekbar { padding: 18rpx 22rpx; }
-.week-range { text-align: center; font-weight: 600; }
-.week-nav { width: 60rpx; height: 60rpx; }
-.generator { margin-top: 18rpx; border-color: #e7ebd3; background: #fcfced; }
-.inputs { gap: 12rpx; margin: 16rpx 0; }
-.inputs label { flex: 1; min-width: 0; }
-.inputs .caption { font-size: 22rpx; }
-.inputs input { height: 64rpx; margin-top: 6rpx; padding: 0 12rpx; border-radius: 14rpx; background: white; }
-.days { margin-top: 26rpx; }
-.day-block { margin-bottom: 30rpx; }
-.day-heading { padding: 0 8rpx 12rpx; }
-.day-title { font-size: 31rpx; font-weight: 650; margin-right: 14rpx; }
-.empty-day { padding: 22rpx; text-align: center; border: 1px dashed #dce3d9; border-radius: 20rpx; }
-.meal { display: flex; gap: 18rpx; padding: 16rpx; margin-bottom: 14rpx; }
-.meal-cover { flex: 0 0 166rpx; width: 166rpx; height: 184rpx; border-radius: 18rpx; background: #edf1e8; }
-.meal-body { min-width: 0; }
-.meal-name { margin: 8rpx 0 4rpx; font-size: 29rpx; font-weight: 650; }
-.meal-actions { gap: 12rpx; margin-top: 12rpx; flex-wrap: wrap; }
-.meal-actions .btn { padding: 0 18rpx; }
-.text-action { font-size: 24rpx; color: #526458; padding: 12rpx; }
-.danger-text { color: #b44130; }
-.overlay { position: fixed; z-index: 10; inset: 0; display: flex; align-items: end; }
-.backdrop { position: absolute; inset: 0; background: #15271f88; }
-.sheet { position: relative; width: 100%; max-height: 82vh; overflow-y: auto; padding: 36rpx 34rpx calc(32rpx + env(safe-area-inset-bottom)); border-radius: 34rpx 34rpx 0 0; background: #f8f9f4; }
-.close { width: 56rpx; height: 56rpx; font-size: 44rpx; color: #68796e; }
-.helper { display: block; margin: 10rpx 0 22rpx; }
-.form-row { margin-top: 18rpx; }
-.form-row > .caption { display: block; margin-bottom: 8rpx; }
-.form-row input { height: 76rpx; padding: 0 18rpx; border: 1px solid #e4e9df; border-radius: 16rpx; background: white; }
-.storage { flex-wrap: wrap; gap: 6rpx; }
-.date-picker { display: block; min-width: 220rpx; padding: 18rpx; border-radius: 14rpx; background: white; text-align: right; }
-.submit { margin-top: 28rpx; }
+@import '../recipe/meal-sheet.css';
+.head { margin: 10rpx 0 24rpx; }
+.head .link { gap: 6rpx; min-height: 68rpx; }
+.calendar { padding: 14rpx 20rpx 4rpx; }
+.weekbar { margin-bottom: 12rpx; }
+.week-range { justify-content: center; min-height: 72rpx; font-weight: 600; gap: 10rpx; font-variant-numeric: tabular-nums; font-size: 27rpx; }
+.week-nav { width: 68rpx; height: 68rpx; }
+.dates { gap: 8rpx; }
+.date { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 12rpx 0 10rpx; border-radius: 20rpx; }
+.weekday { font-size: 23rpx; color: #748176; }
+.date-num { font-size: 32rpx; margin: 4rpx 0; font-weight: 650; }
+.dot { height: 9rpx; width: 9rpx; border-radius: 50%; }
+.dot.filled { background: #e18a39; }
+.date.today .weekday { color: #165b43; font-weight: 700; }
+.date.active { color: white; background: #165b43; }
+.date.active .weekday { color: #fff; }
+.date.active .dot.filled { background: #fbc57d; }
+.calendar-footer { margin-top: 16rpx; border-top: 1px solid #edf0e9; padding: 0 6rpx; }
+.calendar-footer .link { display: flex; align-items: center; min-height: 76rpx; }
+.generator { margin: 20rpx 0; padding: 0 26rpx; background: #fff1df; border-radius: 22rpx; }
+.generate-head { width: 100%; min-height: 88rpx; color: #854511; font-size: 27rpx; font-weight: 600; }
+.generate-head .row { gap: 12rpx; }
+.generator-form { padding: 0 0 24rpx; }
+.inputs { gap: 14rpx; margin: 24rpx 0; }
+.inputs label { flex: 1; min-width: 0; font-size: 23rpx; color: #5e5340; }
+.inputs input { height: 72rpx; margin-top: 8rpx; padding: 0 14rpx; border-radius: 14rpx; background: white; }
+.generation-error { font-size: 25rpx; margin: 0 0 20rpx; color: #a74427; }
+.day-block { margin: 20rpx 0 26rpx; }
+.day-heading { margin: 0 4rpx 8rpx; }
+.day-heading .row { gap: 12rpx; }
+.add { min-height: 78rpx; padding: 0 10rpx; }
+.blank { text-align: center; padding: 56rpx 20rpx; }
+.blank.compact { padding: 22rpx; }
+.blank .btn { display: flex; width: fit-content; margin: 24rpx auto 0; padding: 0 42rpx; }
+.meal { padding: 22rpx; margin-bottom: 18rpx; }
+.meal-body { width: 100%; gap: 22rpx; text-align: left; }
+.meal-cover { width: 166rpx; height: 150rpx; border-radius: 18rpx; background: #edf1e8; }
+.badges { gap: 16rpx; }
+.slot { font-size: 24rpx; color: #165b43; font-weight: 600; }
+.meal-name { margin: 6rpx 0; font-size: 32rpx; font-weight: 650; overflow-wrap: anywhere; }
+.meal-actions { margin-top: 20rpx; border-top: 1px solid #edf0e9; padding-top: 16rpx; }
+.options { gap: 16rpx; }
+.text-action { font-size: 25rpx; color: #526458; padding: 14rpx 12rpx; }
+.remove { color: #ad4431; }
 </style>
